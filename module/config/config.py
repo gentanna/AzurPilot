@@ -327,6 +327,7 @@ class AzurLaneConfig(ConfigUpdater, ManualConfig, GeneratedConfig, ConfigWatcher
         waiting = []
         error = []
         now = current_time()
+        maintenace_start_time = self.cross_get(keys='Commission.Maintenace.MaintenaceStart') - timedelta(minutes=2)
         comm_run = self.cross_get(keys='Commission.Scheduler.NextRun')
         if AzurLaneConfig.is_hoarding_task:
             now -= self.hoarding
@@ -337,7 +338,21 @@ class AzurLaneConfig(ConfigUpdater, ManualConfig, GeneratedConfig, ConfigWatcher
             if not isinstance(func.next_run, datetime):
                 error.append(func)
             elif func.next_run < now:
-                if (self.cross_get(keys='Commission.Scheduler.Enable') 
+                if (now < maintenace_start_time + timedelta(minutes=12) 
+                    and ((func.command in ['OpsiAshBeacon'] 
+                          and now > maintenace_start_time - timedelta(minutes=15))
+                         or (func.command in ['Main', 'Main2', 'Main3', 'Event', 'Event2', 'Event3', 'EventC', 'EventD', 'EventSp', 
+                                              'WarArchives', 'CoalitionSp'] 
+                             and now > maintenace_start_time - timedelta(minutes=10))
+                         or (func.command in ['GemsFarming', 'ThreeOilLowCost', 'Ambush11', 'Hard', 'EventA', 'EventB', 
+                                              'Raid', 'RaidScuttle', 'RaidDaily', 'Coalition', 'CoalitionScuttle', 'Hospital'] 
+                             and now > maintenace_start_time - timedelta(minutes=5)))
+                    ):
+                    self.task_delay(target=maintenace_start_time + timedelta(minutes=12), task=func.command)
+                    waiting.append(func)
+                    if func.command == self.task.command:
+                        self.task_stop()
+                elif (self.cross_get(keys='Commission.Scheduler.Enable') 
                       and ((func.command in ['OpsiAshBeacon', 'OpsiDaily'] 
                             and now > comm_run - timedelta(minutes=15))
                            or (func.command in ['Main', 'Main2', 'Main3', 'Event', 'Event2', 'Event3', 'EventC', 'EventD', 'EventSp', 
