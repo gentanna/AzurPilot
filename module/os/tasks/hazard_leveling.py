@@ -95,23 +95,25 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
         # 内部有节流，不会每轮战斗都真的扫目录。
         cleanup_clips_if_due(self.config)
 
+        self.get_current_zone()
         with clip_recording(
             self.config,
             self.config.OpsiHazard1Leveling_DebugClip,
         ):
-            # 舰队模型可能挡住明石。先查出击舰队雷达，未解决再扫图、换队、挪舰队。
-            self._solved_map_event = set()
-            self._solved_fleet_mechanism = False
-            self._question_unreachable = False
-            self.device.screenshot()
-            self.clear_question()
-            if not self._solved_map_event:
-                self.map_rescan()
-            if not self._solved_map_event and self._forced_move_enabled():
-                if self.clear_question_any_fleet(rescan=False, skip_primary=True):
-                    self.fleet_set(self.config.OpsiFleet_Fleet)
-                else:
-                    self._execute_fixed_patrol_scan(ExecuteFixedPatrolScan=True, radar_checked=True)
+            if self.is_zone_name_hidden:
+                # 舰队模型可能挡住明石。先查出击舰队雷达，未解决再扫图、换队、挪舰队。
+                self._solved_map_event = set()
+                self._solved_fleet_mechanism = False
+                self._question_unreachable = False
+                self.device.screenshot()
+                self.clear_question()
+                if not self._solved_map_event:
+                    self.map_rescan()
+                if not self._solved_map_event and self._forced_move_enabled():
+                    if self.clear_question_any_fleet(rescan=False, skip_primary=True):
+                        self.fleet_set(self.config.OpsiFleet_Fleet)
+                    else:
+                        self._execute_fixed_patrol_scan(ExecuteFixedPatrolScan=True, radar_checked=True)
 
             self.handle_after_auto_search()
 
@@ -223,7 +225,7 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
         )
 
         fresh_ap = self._prepare_scheduling_action_point(
-            fresh_ap, cost=120, avoid_ap_overflow=True,
+            fresh_ap, cost=80, avoid_ap_overflow=True,
         )
 
         try:
@@ -235,11 +237,11 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
             raise
 
         # 侵蚀 1 练级时，行动力优先用于此任务，而非耄耋相接。
-        # 防溢出：当前行动力 100-119 时直接开工不开启行动力箱；
-        # 低于 100 时开箱后达到或超过 200 满值的箱子不开启。
+        # 防溢出：当前行动力高于 80 时直接开工不开启行动力箱；
+        # 低于 80 时开箱后达到或超过 200 满值的箱子不开启。
         # 智能调度代跑时决策读刚读过行动力：达到开工线时弹窗只会
-        # 读数再关掉，复用它跳过；不足 100 时仍需弹窗开箱/购买。
-        if self.action_point_reusable(fresh_ap, cost=120, avoid_ap_overflow=True):
+        # 读数再关掉，复用它跳过；不足 80 时仍需弹窗开箱/购买。
+        if self.action_point_reusable(fresh_ap, cost=80, avoid_ap_overflow=True):
             _fresh_total, _fresh_current = fresh_ap
             logger.debug(
                 f'[大世界-侵蚀1练级] 复用刚读到的行动力'
@@ -247,7 +249,7 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
             )
         else:
             self.action_point_set(
-                cost=120, keep_current_ap=True, check_rest_ap=True,
+                cost=80, keep_current_ap=True, check_rest_ap=True,
                 avoid_ap_overflow=True, routine=True,
             )
 
