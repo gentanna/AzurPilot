@@ -190,6 +190,14 @@ class OpsiExplore(OSMap):
                     else:
                         logger.warning('区域本轮自律未完成任何战斗')
                 self.handle_after_auto_search()
+                if self.config.OpsiGeneral_ExecuteFixedPatrolScan:
+                    if  self.config.OpsiExplore_AllowHazard1Leveling and self.config.cross_get(keys='Commission.Scheduler.Enable'):
+                        leveling_zone = self.config.cross_get(
+                            keys="OpsiHazard1Leveling.OpsiHazard1Leveling.TargetZone", default=0
+                        ) or 22
+                        self.globe_goto(leveling_zone)
+                    else:
+                        self.globe_goto(self.zone_nearest_azur_port(self.zone))
 
             outcome = explore_normal_zone_with_port_retry(self, zone, clear_zone)
             return outcome, ran_clear[0]

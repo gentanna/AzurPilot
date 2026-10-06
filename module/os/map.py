@@ -212,25 +212,16 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
         leveling_zone = self.config.cross_get(
             keys="OpsiHazard1Leveling.OpsiHazard1Leveling.TargetZone", default=0
         ) or 22
-        if self.config.task.command == "OpsiExploreCleanup":
-            logger.info("普通海域事件补扫任务，跳过初始化自律寻敌")
-        elif (
-            (
-                self.config.task.command == "OpsiScheduling"
-                and self.is_smart_scheduling_enabled()
-            )
-            or overflow_target_task == "OpsiScheduling"
-        ):
-            logger.info("智能调度将决定初始化自律寻敌是否执行")
-            self._smart_scheduling_first_auto_search_pending = True
-        elif (
-            self.zone.zone_id == leveling_zone
-            and (
-                self.config.task.command == "OpsiHazard1Leveling"
-                or overflow_target_task == "OpsiHazard1Leveling"
-            )
-        ):
-            pass
+        from module.os.tasks.smart_explore import smart_explore_enabled
+        if (self.zone.zone_id == leveling_zone 
+            or self.zone.is_port
+            or (self.is_zone_name_hidden 
+                and self.no_meowfficer_searching())
+            or not (self.is_zone_name_hidden 
+                    or self.is_in_opsi_explore() 
+                    or smart_explore_enabled(self.config))
+            ):
+            logger.info('跳过初始化自律寻敌')
         else:
             self.run_first_auto_search()
 
@@ -1124,7 +1115,7 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
                 # 退役会中断自动搜索，需要重试
                 self.ash_popup_canceled = True
                 auto_search_time_limit_timer.reset()
-                continue
+                self.config.task_stop()
             if self.combat_appear():
                 in_map = False  # 战斗交接后用下一帧重新确认移动计数。
                 self.on_auto_search_battle_count_add()
@@ -1137,11 +1128,14 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
                     and self.config.task_switched()
                 ):
                     if self.config.task.command == "OpsiMeowfficerFarming":
+                        for task in self.config.pending_task:
+                            if task.command == "Commission":
+                                self.interrupt_auto_search(drop=drop)                            
                         logger.info("[大世界-搜索] 短时指挥喵搜索运行中，延迟任务切换直到搜索完成")
                     else:
                         self.interrupt_auto_search(drop=drop)
                 if interrupt_confirm:
-                    self.interrupt_auto_search(goto_main=False, drop=drop)
+                    self.interrupt_auto_search(drop=drop)
                 result = self.auto_search_combat(drop=drop)
                 if result:
                     finished_combat += 1
@@ -1178,7 +1172,7 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
         return finished_combat
 
     def interrupt_auto_search(
-        self, goto_main=True, end_task=True, skip_first_screenshot=True, drop=None
+        self, goto_main=False, end_task=True, skip_first_screenshot=True, drop=None
     ):
         """
         中断自动搜索。
@@ -1687,6 +1681,15 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
                 self.clear_question(drop=drop)
             if rescan:
                 self.map_rescan(rescan_mode=rescan, drop=drop)
+                if on_map_scanned is None and self.config.OpsiGeneral_ExecuteFixedPatrolScan:
+                    from module.os.tasks.smart_explore import smart_explore_enabled
+                    if (not self.zone.is_port
+                        and (self.is_zone_name_hidden 
+                        or self.is_in_opsi_explore() 
+                        or smart_explore_enabled(self.config))
+                        ):
+                        self.clear_question_any_fleet(drop=drop)
+                        self.fleet_set(self.config.OpsiFleet_Fleet)
 
             if on_map_scanned is not None:
                 on_map_scanned(drop=drop)
@@ -2422,33 +2425,12 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
 
             # ---- L2：挪舰队 ----
             # “看到了问号却点不到”只能靠挪舰队解决，和行动力无关：
-            # 已经看见的猫不能因为行动力不够就放跑，先挪了再说。
-            # 只有“全队雷达上什么都没有”这种没线索的情况才看行动力——
-            # 这一轮是为找事件额外多开的，当前行动力不够就留给下一轮练级。
-            if self._question_unreachable:
-                logger.info("[大世界] 有舰队看到问号却无法到达，直接执行 L2 挪舰队")
-            else:
-                current_ap = self._read_current_action_point()
-                if current_ap <= self._FIXED_PATROL_L2_AP:
-                    logger.info(
-                        f"[大世界] 没看到事件、当前行动力 {current_ap} 不超过 "
-                        f"{self._FIXED_PATROL_L2_AP}，跳过 L2 挪舰队，留给下一轮练级"
-                    )
-                    return
-                logger.info(
-                    f"[大世界] 没看到事件、当前行动力 {current_ap} 大于 "
-                    f"{self._FIXED_PATROL_L2_AP}，执行 L2 挪舰队"
-                )
             logger.hr("[大世界] 强制移动 L2：逐队挪动舰队后整图重扫")
             self._move_fleets_and_rescan()
         finally:
             self._in_akashi_recovery = False
             # 复位主队，避免后续流程作用在错误的舰队上
             self.fleet_set(self.config.OpsiFleet_Fleet)
-
-    # L2（挪舰队）要求的当前行动力下限：不超过该值就不挪，留给下一轮练级。
-    # 侵蚀1 一次出击消耗 5 点行动力，当前行动力要大于 7 才有余量多开这一轮。
-    _FIXED_PATROL_L2_AP = 7
 
     def _read_current_action_point(self):
         """读界面上的当前行动力（不含行动力药剂箱）。
