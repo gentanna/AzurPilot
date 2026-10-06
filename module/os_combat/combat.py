@@ -520,12 +520,12 @@ class Combat(Combat_, MapEventHandler):
             bool: 敌人是否已清除，舰队阵亡则返回 False。
 
         Raises:
-            GameBugError: CL1 指标模式下战斗超过 5 分钟超时。
+            GameBugError: CL1 指标模式下战斗超过 1 分钟超时。
         """
         # 保持战斗专注于状态转换；指标层决定此任务是否应产生 CL1/short-meow 计时样本。
         battle_timer_source = start_battle_timer(self.config)
         
-        cl1_combat_timer = Timer(300, count=300)
+        cl1_combat_timer = Timer(60, count=60)
         
         logger.info('[大世界战斗] 自动搜索战斗加载中')
         self.device.stuck_record_clear()
@@ -568,7 +568,7 @@ class Combat(Combat_, MapEventHandler):
 
             self.handle_background_coin_interrupt(drop=drop)
             if battle_timer_source == 'cl1' and cl1_combat_timer.reached():
-                logger.warning('[大世界战斗] CL1 战斗超时（5 分钟限制）')
+                logger.warning('[大世界战斗] CL1 战斗超时（1 分钟限制）')
                 raise GameBugError('CL1 combat timeout')
 
             if self.handle_submarine_call(submarine_mode):

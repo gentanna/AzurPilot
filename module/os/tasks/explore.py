@@ -189,9 +189,19 @@ class OpsiExplore(OSMap):
                         logger.info('区域已由探索容器清除')
                     else:
                         logger.warning('区域本轮自律未完成任何战斗')
-                self.handle_after_auto_search()
+                self.handle_after_auto_search()                
 
             outcome = explore_normal_zone_with_port_retry(self, zone, clear_zone)
+            if getattr(self.config,'OpsiGeneral_ExecuteFixedPatrolScan'):
+                if getattr(self.config,'OpsiExplore_AllowHazard1Leveling') and self.config.cross_get(keys='OpsiHazard1Leveling.Scheduler.Enable'):
+                    leveling_zone = self.config.cross_get(
+                        keys="OpsiHazard1Leveling.OpsiHazard1Leveling.TargetZone", default=0
+                    ) or 22
+                    self.globe_goto(leveling_zone)
+                else:
+                    self.globe_goto(self.zone_nearest_azur_port(self.zone))
+                    self.ensure_no_zone_pinned()
+
             return outcome, ran_clear[0]
 
         # 1. 主顺序遍历
