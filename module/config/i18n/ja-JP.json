@@ -2755,6 +2755,22 @@
       "name": "高価値の委託の平均リフレッシュ時間（分）",
       "help": "緊急委託ミッションが高価値緊急委託に更新される平均時間。"
     },
+    "DailyCommissionQuota": {
+      "name": "日次委託枠（毎日の最後の委託実行後にリセットされる）",
+      "help": ""
+    },
+    "NightCommissionQuota": {
+      "name": "夜間の委託枠（毎日 3 時前の最後の注文実行後にリセット）」",
+      "help": ""
+    },
+    "GemCommissionQuota": {
+      "name": "ダイヤ委託枠（毎日の最後の委託実行後にリセットされる）",
+      "help": ""
+    },
+    "GemCommissionAverageRefreshTime": {
+      "name": "ダイヤ委託の平均リフレッシュ時間（分）",
+      "help": ""
+    },
     "Blacklist": {
       "name": "委託ブラックリスト",
       "help": "無視する委託フィルタールールを半角コンマ（,）区切りで入力します。例：ExtraBook, UrgentOil-8, Major。従来の貪欲選択とプランナーの両方に適用されます。"
