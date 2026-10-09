@@ -501,6 +501,10 @@ class GeneratedConfig:
     Commission_HighValueCommissionFilterCount = 32
     Commission_HighValueCommissionReserve = 2
     Commission_HighValueCommissionAverageRefreshTime = 20    
+    Commission_DailyCommissionQuota = 10
+    Commission_NightCommissionQuota = 0
+    Commission_GemCommissionQuota = 7
+    Commission_GemCommissionAverageRefreshTime = 80   
     Commission_Blacklist = None
     Commission_DoMajorCommission = False
     Commission_CommissionNotifyReward = False

@@ -2755,6 +2755,22 @@
       "name": "Average refresh time for High-value commissions (minutes)",
       "help": "The average time for urgent-commission farming to refresh a high-value urgent-commission."
     },
+    "DailyCommissionQuota": {
+      "name": "Daily commission quota (resets after the last commission of the day is executed)",
+      "help": ""
+    },
+    "NightCommissionQuota": {
+      "name": "Night commission quota (resets after the last commission of the day is executed before 3 AM)",
+      "help": ""
+    },
+    "GemCommissionQuota": {
+      "name": "Gem commission quota (resets after the last commission of the day is executed)",
+      "help": ""
+    },
+    "GemCommissionAverageRefreshTime": {
+      "name": "Average refresh time for Gem commissions (minutes)",
+      "help": ""
+    },
     "Blacklist": {
       "name": "Commission blacklist",
       "help": "Enter commission filter rules to ignore, separated by half-width commas (,), for example: ExtraBook, UrgentOil-8, Major. The blacklist applies to both the traditional greedy strategy and the planner."
