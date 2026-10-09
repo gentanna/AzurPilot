@@ -458,8 +458,8 @@ class RewardCommission(Dock, UI, InfoHandler):
             preset = GeneratedConfig.Commission_PresetFilter
         return preset, DICT_FILTER_PRESET[preset]
 
-    def _commission_high_value_count(self, filter_count, total):
-        """统计前若干条委托过滤规则匹配的待执行委托数量。"""
+    def _commission_high_value(self, filter_count, total):
+        """统计前若干条委托过滤规则匹配的待执行委托。"""
         preset, string = self._commission_filter_get()
         COMMISSION_FILTER.load(string)
         high_value = COMMISSION_FILTER.apply_first(
@@ -473,7 +473,7 @@ class RewardCommission(Dock, UI, InfoHandler):
         )
         for comm in high_value:
             logger.info(comm)
-        return len(high_value)
+        return high_value
 
     def _commission_choose_legacy(self, daily, urgent):
         """按过滤器顺序贪心选择委托，保持默认传统行为。"""
@@ -1740,6 +1740,8 @@ class RewardCommission(Dock, UI, InfoHandler):
                     self._commission_mode_reset()                                       
                 if self._commission_find_and_start(comm, is_urgent=False):
                     comm.convert_to_running()
+                    if comm.is_daily_commission:
+                        setattr(self.config, 'Commission_DailyCommissionFinishCount', self.config.Commission_DailyCommissionFinishCount + 1)
                 else:
                     return                
         if self.urgent_choose:
@@ -1753,8 +1755,9 @@ class RewardCommission(Dock, UI, InfoHandler):
                     skip_first_mode_ensure = True
                     self._commission_ensure_mode('urgent')
                 if self._commission_find_and_start(comm, is_urgent=True):
-                    comm.convert_to_running()
+                    comm.convert_to_running()                    
                     if comm.is_gem_commission:
+                        setattr(self.config, 'Commission_GemCommissionFinishCount', self.config.Commission_GemCommissionFinishCount + 1)
                         try:
                             from module.statistics.cl1_database import db as cl1_db
                             cl1_db.add_running_gem_commission(
@@ -2696,7 +2699,6 @@ class RewardCommission(Dock, UI, InfoHandler):
         # 调度
         logger.hr('调度委托', level=1) 
         logger.info(f'[委托-完成] 委托完成时间: {[str(f) for f in future_finish]}')           
-        self.config.task_delay(target=future)
 
         # 延迟钻石 farming / 三油低耗任务
         # 遍历使用 GemsFarming 配置组的任务，检查是否启用且开启了 CommissionLimit
@@ -2705,8 +2707,9 @@ class RewardCommission(Dock, UI, InfoHandler):
             if self.config.is_task_enabled(task)
             and self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') != 'do_not_use'
         ]
+        future_p = future
 
-        if limit_tasks:
+        if limit_tasks:            
             mode = 'Commission'
             maintenace_start_time = self.config.Maintenace_MaintenaceStart
             maintenace_end_time = self.config.Maintenace_MaintenaceEnd
@@ -2717,7 +2720,19 @@ class RewardCommission(Dock, UI, InfoHandler):
                     mode = 'Maintenace'
             filter_count = getattr(self.config, f'{mode}_HighValueCommissionFilterCount')                
             filter_count = max(int(filter_count), 1)                
-            high_value_count = self._commission_high_value_count(filter_count, total)
+            high_value = self._commission_high_value(filter_count, total)
+            gem_refresh_count = max(0, 7 - self.config.Commission_GemCommissionFinishCount - len([comm for comm in high_value if comm.is_gem_commission]))
+            if ((plan_time < maintenace_start_time < maintenace_end_time 
+                and plan_time.date() == maintenace_start_time.date() == maintenace_end_time.date())
+                or gem_refresh_count
+                ):
+                ignore_daily = True
+                high_value = [comm for comm in high_value if not comm.is_daily_commission]
+                daily_refresh_count = 0
+            else:
+                ignore_daily = False
+                daily_refresh_count = max(0, 10 - self.config.Commission_DailyCommissionFinishCount - len([comm for comm in high_value if comm.is_daily_commission]))
+            high_value_count = len(high_value)
             reserve = getattr(self.config, f'{mode}_HighValueCommissionReserve')                 
             reserve = max(int(reserve), 1)
             refresh_time = getattr(self.config, f'{mode}_HighValueCommissionAverageRefreshTime') 
@@ -2736,23 +2751,75 @@ class RewardCommission(Dock, UI, InfoHandler):
                             f"继续任务 '{task}'"
                         )
                 else:                    
-                    schedule = [3.00, 4.75, 6.30, 7.76, 9.16]
+                    schedule = [4.61, 6.64, 8.41, 10.05, 11.61, 13.11, 14.57, 16.00, 17.41, 18.79]
+                    # 预测委托接取
+                    high_value_duration = [comm.duration for comm in high_value if comm is not None]
+                    future_predict = list(future_finish)                    
+                    if len(future_predict) > high_value_count:
+                        for _ in range(len(future_predict) - high_value_count):
+                            high_value_duration.append(timedelta(hours=1))
+                    high_value_duration.sort()
+                    for i in range(len(future_predict)):
+                        future_predict.append(future_predict[i] + high_value_duration[i])
+                        future_predict.sort()
+                    logger.info(f'[委托-完成] 预测委托完成时间: {[str(f) for f in future_predict]}')
                     future_excution = []
-                    for i in range(len(future_finish)):
-                        if i - high_value_count >= 0:
-                            future_excution.append(future_finish[i] - timedelta(minutes=schedule[i - high_value_count] * refresh_time))
+                    for i in range(len(future_predict)):
+                        if plan_time > maintenace_start_time + timedelta(minutes=10) or future_predict[i] < maintenace_start_time - timedelta(hours=2):
+                            forecast_refresh_count = daily_refresh_count 
+                            if (future_predict[i].date() > plan_time.date() 
+                                and not (plan_time < maintenace_start_time < maintenace_end_time 
+                                         and (plan_time + timedelta(days=1)).date() == maintenace_start_time.date() == maintenace_end_time.date())
+                                ):
+                                forecast_refresh_count = 10
+                            if i - high_value_count - forecast_refresh_count >= 0:
+                                future_t = future_predict[i] - timedelta(minutes=schedule[i - high_value_count - forecast_refresh_count] * refresh_time - 20)
+                                if future_t.date() == future_predict[i].date():
+                                    future_t += timedelta(minutes=20)
+                                future_excution.append(future_t)
                     if len(future_excution):
                         logger.info(f'[委托-调度] {task}执行时间: {[str(f) for f in future_excution]}')
                     else:
+                        forecast_refresh_count = daily_refresh_count
+                        if not ((plan_time < maintenace_start_time < maintenace_end_time 
+                                 and (plan_time + timedelta(days=1)).date() == maintenace_start_time.date() == maintenace_end_time.date())
+                                ):
+                            forecast_refresh_count += len([f for f in future_predict if f.date() > plan_time.date()])
+                        extra_count = -len([f for f in future_finish if plan_time <= maintenace_start_time and f >= maintenace_start_time])
                         logger.info(
-                            f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{len(future_finish)}，"
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count + forecast_refresh_count}/{len(future_predict) + extra_count}，"
                             f"延迟任务 '{task}'"
                         )
                     future_excution.append(future)
                     future_excution.sort()
-                    future_e = future_excution[0]
+                    future_e = max(future_excution[0], plan_time)
+                    if gem_refresh_count:
+                        if (plan_time < maintenace_start_time < maintenace_end_time and plan_time.date() == maintenace_start_time.date()):
+                            if (future_e + timedelta(minutes=schedule[gem_refresh_count - 1] * max(1, self.config.Commission_GemCommissionAverageRefreshTime))
+                                + (maintenace_end_time - maintenace_start_time) + timedelta(hours=2)).date() > plan_time.date():
+                                logger.info(
+                                    f"[委托-调度] 今日钻石委托还有{gem_refresh_count}个配额,"
+                                    f"继续任务 '{task}'"
+                                )
+                                future_e = plan_time
+                        elif (future_e + timedelta(minutes=schedule[gem_refresh_count - 1] * max(1, self.config.Commission_GemCommissionAverageRefreshTime))
+                               + timedelta(hours=2)).date() > plan_time.date():
+                            logger.info(
+                                f"[委托-调度] 今日钻石委托还有{gem_refresh_count}个配额,"
+                                f"继续任务 '{task}'"
+                            )
+                            future_e = plan_time                    
                     self.config.task_delay(target=future_e, task=task)
-
+                    # 提前委托执行以避免紧急委托刷新过多                                 
+                    if future - future_e > timedelta(minutes=2 * refresh_time):
+                        logger.info("[委托-调度] 间隔时间过长，提前任务 'commission'")                      
+                        future_p = min(future_p, (future_e + min(timedelta(minutes=1.5 * refresh_time), (future - future_e) / 2)).replace(second=0))
+        
+        # 延后委托
+        self.config.task_delay(target=future_p)
+        if future_p.date() > plan_time.date():
+            setattr(self.config, 'Commission_DailyCommissionFinishCount', -len([comm for comm in total if comm.is_daily_commission and comm.status == 'pending']))
+            setattr(self.config, 'Commission_GemCommissionFinishCount', 0)
         # 延后出击任务、活动任务、META作战、演习、大世界开荒和大世界每日。
         self.config.get_next_task()
         for task in (self.config.pending_task + self.config.waiting_task):
