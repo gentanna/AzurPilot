@@ -12716,6 +12716,22 @@
         "type": "input",
         "value": 20
       },
+      "DailyCommissionQuota": {
+        "type": "input",
+        "value": 10
+      },
+      "NightCommissionQuota": {
+        "type": "input",
+        "value": 0
+      },
+      "GemCommissionQuota": {
+        "type": "input",
+        "value": 7
+      },
+      "GemCommissionAverageRefreshTime": {
+        "type": "input",
+        "value": 80
+      },
       "Blacklist": {
         "type": "textarea",
         "value": ""
