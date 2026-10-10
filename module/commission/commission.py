@@ -576,45 +576,72 @@ class RewardCommission(Dock, UI, InfoHandler):
             maintenace_start = int((maintenace_start_time - plan_time).total_seconds())
             maintenace_end = int((maintenace_end_time - plan_time).total_seconds())
             server_update = getattr(self.config, 'Scheduler_ServerUpdate', '00:00')
-            horizon_time = get_server_next_update(server_update)
+            daily_refresh_time = get_server_next_update(server_update)
+            daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
+            horizon_time = plan_time + timedelta(hours=12)
+            if plan_time <= maintenace_start_time + timedelta(minutes=10) and horizon_time >= maintenace_start_time - timedelta(minutes=2):
+                horizon_time = max(horizon_time, maintenace_end_time + timedelta(minutes=10))
+            else:
+                horizon_time -= timedelta(hours=4)
             horizon = int((horizon_time - plan_time).total_seconds())
-            if horizon <= 0:
-                horizon = 24 * 60 * 60
-                horizon_time = plan_time + timedelta(seconds=horizon)
             if maintenace_start >= maintenace_end or maintenace_start + 600 <= 0 or maintenace_start - 120 >= horizon:
                 maintenace_end = 0
+
+            mode = 'Commission'
+            if self.config.Maintenace_SwitchFilter:
+                if (plan_time - timedelta(minutes=10) < maintenace_start_time < maintenace_end_time
+                    and plan_time >= maintenace_start_time.replace(hour=0, minute=0, second =0, microsecond=0) - timedelta(hours=3)
+                    ):
+                    mode = 'Maintenace'
+            filter_count = getattr(self.config, f'{mode}_HighValueCommissionFilterCount')                
+            filter_count = max(int(filter_count), 1)                
+            high_value_count = len(self._commission_high_value(filter_count, total))
+            if maintenace_end and plan_time.date() == maintenace_start_time.date() == maintenace_end_time.date():
+                quantity_demanded = max(high_value_count, 24 - high_value_count)
+            else:
+                quantity_demanded = max(high_value_count, 16 - high_value_count)
 
             jobs = []
             source_index = 0            
             for tier_index, tier in enumerate(tiers):
-                for filter_index, comm in tier:                                        
-                    duration_time = getattr(comm, 'duration', None)
-                    duration = max(int(duration_time.total_seconds()), 1)
+                for filter_index, comm in tier:      
+                    if source_index < quantity_demanded:
+                        duration_time = getattr(comm, 'duration', None)
+                        duration = max(int(duration_time.total_seconds()), 1)
+    
+                        # 规划层只接受统一的有限截止时间。源数据的 None 仅表示游戏                    
+                        deadline_time = getattr(comm, 'deadline_time', None)
+                        # 没有显式倒计时，能在服务器刷新前完成的设置为本轮实际服务器刷新时刻再减运行时间，
+                        # 不能的设置为本轮实际服务器刷新时刻再加 12 个小时。
+                        if not deadline_time:
+                            if duration_time < daily_refresh_time - timedelta(minutes=2) - plan_time:
+                                deadline_time = daily_refresh_time - timedelta(minutes=2) - duration_time
+                            else:
+                                deadline_time = daily_refresh_time + timedelta(hours=12)
+                        # 钻石委托必须在当日执行，否则会占用次日的份额。
+                        if comm.is_gem_commission:
+                            deadline_time = min(deadline_time, daily_refresh_time)
+                        deadline = int((deadline_time - plan_time).total_seconds())
+                        if deadline <= 0:
+                            logger.info(f'[委托-规划] 忽略已过期委托: {comm}')
+                            continue                             
+                        # 在维护前，对于维护时段内截止的委托，如其时长超过 4 小时，
+                        # 则将其截止时间改为维护结束时间再减 10 分钟，否则将其截止时间改为维护开始时间再加 10 分钟
+                        if maintenace_end and maintenace_start - 120 <= deadline < maintenace_end:
+                            if duration >= 14400:
+                                deadline = maintenace_end - 600
+                            else:
+                                deadline = maintenace_start + 600                    
 
-                    # 规划层只接受统一的有限截止时间。源数据的 None 仅表示游戏
-                    # 没有显式倒计时，此时使用本轮实际服务器刷新时刻。                    
-                    deadline_time = getattr(comm, 'deadline_time', None) or horizon_time
-                    deadline = int((deadline_time - plan_time).total_seconds())
-                    if deadline <= 0:
-                        logger.info(f'[委托-规划] 忽略已过期委托: {comm}')
-                        continue
-                    # 在维护前，对于维护时段内截止的委托，如其时长超过 4 小时，
-                    # 则将其截止时间改为维护结束时间再减 10 分钟，否则将其截止时间改为维护开始时间再加 10 分钟
-                    if maintenace_end and maintenace_start - 120 <= deadline < maintenace_end:
-                        if duration >= 14400:
-                            deadline = maintenace_end - 600
-                        else:
-                            deadline = maintenace_start + 600                    
-
-                    jobs.append(CommissionPlanJob(
-                        source_index=source_index,
-                        tier=tier_index,
-                        duration=duration,
-                        deadline=deadline,
-                        commission=comm,
-                        filter_index=filter_index,
-                    ))
-                    source_index += 1
+                        jobs.append(CommissionPlanJob(
+                            source_index=source_index,
+                            tier=tier_index,
+                            duration=duration,
+                            deadline=deadline,
+                            commission=comm,
+                            filter_index=filter_index,
+                        ))
+                        source_index += 1
 
             slot_available = []
             for comm in running_list:
