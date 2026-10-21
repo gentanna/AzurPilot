@@ -2927,8 +2927,10 @@ class AzurLaneAutoScript:
                     self.is_first_task = False
                     del_cached_property(self, 'config')
                     continue
-                # 检查计划的模拟器重启（在任务之间，不会中断正在运行的任务）
-                if self.config.EmulatorManagement_ScheduledEmulatorRestart:
+                # 检查计划的模拟器重启（在任务之间，不会中断正在运行的任务,下一次委托在 3 分钟内时延后）
+                if (self.config.EmulatorManagement_ScheduledEmulatorRestart 
+                    and current_time() < self.config.cross_get(keys='Commission.Scheduler.NextRun', default=False) - timedelta(minutes=3)
+                    ):
                     elapsed_hours = (time.monotonic() - self.last_emulator_restart_time) / 3600
                     interval = self.config.EmulatorManagement_RestartIntervalHours
                     if elapsed_hours >= interval:

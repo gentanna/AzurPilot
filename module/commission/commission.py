@@ -2568,40 +2568,90 @@ class RewardCommission(Dock, UI, InfoHandler):
             self.device.click(TACTICAL_CLASS_CANCEL)
             self.device.sleep((0.5, 1.0))
 
-        # 确保没有空闲委托槽     
-        for i in range(8):
-            self.ui_ensure(page_reward)            
-            if self.commission_receive() or not i:                                   
-                j = 0
-                full_scan = True
-            else:
-                j += 1       
-            
-            try:
-                self.commission_start(full_scan)                
-                if full_scan:
-                    total = self.daily.add_by_eq(self.urgent)
-                if self.running_count >= self.max_commission:                    
-                    break
-                elif j > 0:                    
-                    logger.warning('存在空闲委托槽')
-                full_scan = False
-            except ModeEnsureError:  
-                logger.warning('模式确认出错') 
-                full_scan = True
-            except CommScanError:
-                logger.warning('委托扫描出错')    
-                full_scan = True
-            if i < 7 and j < 3:                    
-                continue       
+        future = self.config.Scheduler_NextRun
+        for k in range(6):
+            self.ui_ensure(page_reward)
+            if future.time().second % 3 != 0:
+                logger.info('等待最多40秒')
+                wait_time = Timer(40)
+                wait_time.start()       
+                if future.time().second % 3 == 1:
+                    while not wait_time.reached():                            
+                        if self.appear_then_click(REWARD_1, offset=(20, 20), interval=1):
+                            self.interval_reset(GET_SHIP)
+                            break
+                        elif self.appear_then_click(REWARD_1_WHITE, offset=(20, 20), interval=1):
+                            self.interval_reset(GET_SHIP)
+                            break
+                        self.device.screenshot()
+                else:
+                    while not wait_time.reached():
+                        if current_time() - future >= timedelta(seconds=31):    
+                            if self.appear_then_click(REWARD_1, offset=(20, 20), interval=1):
+                                self.interval_reset(GET_SHIP)
+                                break
+                            elif self.appear_then_click(REWARD_1_WHITE, offset=(20, 20), interval=1):
+                                self.interval_reset(GET_SHIP)
+                                break
+                            self.device.screenshot()
+
+            # 确保没有空闲委托槽  
+            for i in range(8):
+                if i > 0:
+                    self.ui_ensure(page_reward)            
+                if self.commission_receive() or not (k or i):                       
+                    j = 0
+                    full_scan = True
+                else:
+                    j += 1  
+                try:
+                    self.commission_start(full_scan)
+                    if full_scan:
+                        total = self.daily.add_by_eq(self.urgent)
+                        future_finish = sorted([f for f in total.get('finish_time') if f is not None])
+                        if len(future_finish):
+                            index = 0
+                            for i in range(len(future_finish) - 1, 0, -1):
+                                if future_finish[i] - future_finish[index] <= timedelta(seconds=10 + (i - index) * 10):
+                                    index = i
+                                    break
+                            future = future_finish[index] - timedelta(seconds=30)
+                            future_second = 3 * (future.time().second // 3)
+                            if index == 0:
+                                future = future.replace(second=future_second + 1)
+                            else:
+                                future = future.replace(second=future_second + 2)
+                            plan_time = current_time()
+                            if future - plan_time <= timedelta(seconds=10):                                       
+                                break 
+                    if self.running_count >= self.max_commission:
+                        break
+                    elif j > 0:
+                        logger.warning('存在空闲委托槽')
+                    full_scan = False
+                except ModeEnsureError:  
+                    logger.warning('模式确认出错') 
+                    full_scan = True
+                except CommScanError:
+                    logger.warning('委托扫描出错')    
+                    full_scan = True
+                if i < 7 and j < 3:                    
+                    continue
+                self.config.task_delay(target=self.config.Scheduler_NextRun.replace(second=0))
+                from module.exception import GameBugError
+                raise GameBugError
+                               
+            if future - plan_time > timedelta(seconds=10):                                       
+                break
+            if k < 5:
+                continue    
+            self.config.task_delay(target=self.config.Scheduler_NextRun.replace(second=0))
             from module.exception import GameBugError
             raise GameBugError
-
-        # 调度 
-        logger.hr('调度委托', level=1)       
-        future_finish = sorted([f for f in total.get('finish_time') if f is not None])
-        logger.info(f'[委托-完成] 委托完成时间: {[str(f) for f in future_finish]}')        
-        future = nearest_future(future_finish)
+       
+        # 调度
+        logger.hr('调度委托', level=1) 
+        logger.info(f'[委托-完成] 委托完成时间: {[str(f) for f in future_finish]}')           
         self.config.task_delay(target=future)
 
         # 延迟钻石 farming / 三油低耗任务
@@ -2634,3 +2684,19 @@ class RewardCommission(Dock, UI, InfoHandler):
                         f"[委托-调度] 高价值委托未达到保留量 {high_value_count}/{reserve}，"
                         f"继续任务 '{task}'"
                     )
+
+        # 延后出击任务、活动任务、META作战、演习、大世界开荒和大世界每日。
+        self.config.get_next_task()
+        for task in (self.config.pending_task + self.config.waiting_task):
+            if future > self.config.cross_get(keys=f'{task.command}.Scheduler.NextRun'):
+                if ((task.command in ['OpsiAshBeacon', 'OpsiDaily'] 
+                     and max(plan_time, self.config.cross_get(keys=f'{task.command}.Scheduler.NextRun')) > future - timedelta(minutes=15))
+                    or (task.command in ['Main', 'Main2', 'Main3', 'Event', 'Event2', 'Event3', 'EventC', 'EventD', 'EventSp', 
+                                         'WarArchives', 'CoalitionSp']
+                        and max(plan_time, self.config.cross_get(keys=f'{task.command}.Scheduler.NextRun')) > future - timedelta(minutes=10)) 
+                    or (task.command in ['GemsFarming', 'ThreeOilLowCost', 'Ambush11', 'Hard', 'EventA', 'EventB', 
+                                         'Raid', 'RaidScuttle', 'RaidDaily', 'Coalition', 'CoalitionScuttle', 'Hospital',
+                                         'OpsiExplore', 'Exercise'] 
+                        and max(plan_time, self.config.cross_get(keys=f'{task.command}.Scheduler.NextRun')) > future - timedelta(minutes=5))                
+                    ):
+                    self.config.task_delay(target=future, task=task.command)
