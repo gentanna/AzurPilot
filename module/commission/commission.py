@@ -801,13 +801,10 @@ class RewardCommission(Dock, UI, InfoHandler):
         Returns:
             bool: 是否成功翻页。滚动条不可见或已到底部时返回 False。
         """
-        if COMMISSION_SCROLL.appear(main=self):
-            if COMMISSION_SCROLL.at_bottom(main=self):
-                return False
-            else:
-                COMMISSION_SCROLL.next_page(main=self)
-                return True
-        else:
+        with self.config.temporary(Emulator_ControlMethod='ADB'):            
+            if COMMISSION_SCROLL.appear(main=self):
+                if COMMISSION_SCROLL.next_page(main=self, page=0.66):
+                    return True
             return False
 
     def _commission_swipe_to_top(self):
