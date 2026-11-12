@@ -2099,7 +2099,8 @@ class RewardCommission(Dock, UI, InfoHandler):
 
                     for button in [EXP_INFO_S_REWARD, GET_ITEMS_1, GET_ITEMS_2, GET_ITEMS_3]:
                         if self.appear(button, interval=1):
-                            self.ensure_no_info_bar(timeout=1)
+                            if drop or self.config.DropRecord_CommissionIncomeScreenshot == 'save':
+                                self.ensure_no_info_bar(timeout=1)
 
                             if button in [GET_ITEMS_1, GET_ITEMS_2, GET_ITEMS_3]:
                                 self.device.sleep(0.5)
@@ -2113,7 +2114,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                                 if self._commission_reward_images:
                                     income_recorded = self._record_commission_income() and income_recorded
                                     self._commission_reward_images = []
-                            else:
+                            elif self.config.DropRecord_CommissionIncomeScreenshot == 'save':
                                 self._commission_reward_images.append(self.device.image.copy())
                                 logger.info(f'[委托-收入] 收集奖励截图 (触发按钮={button.name})')
 
@@ -2168,7 +2169,7 @@ class RewardCommission(Dock, UI, InfoHandler):
         finally:
             self._handle_research_genre_t_update(completed_commission_count)
 
-        if reward:
+        if reward and self.config.DropRecord_CommissionIncomeScreenshot == 'save':
             income_recorded = self._record_commission_income() and income_recorded
 
         if not income_recorded:
@@ -2614,8 +2615,14 @@ class RewardCommission(Dock, UI, InfoHandler):
                         future_finish = sorted([f for f in total.get('finish_time') if f is not None])
                         if len(future_finish):
                             index = 0
+                            if self.config.DropRecord_CommissionIncomeScreenshot == 'save':
+                                inteval = 10
+                            elif self.config.DropRecord_CommissionRecord != 'does_not':
+                                inteval = 7
+                            else:
+                                inteval = 5
                             for i in range(len(future_finish) - 1, 0, -1):
-                                if future_finish[i] - future_finish[index] <= timedelta(seconds=10 + (i - index) * 10):
+                                if future_finish[i] - future_finish[index] <= timedelta(seconds=10 + (i - index) * inteval):
                                     index = i
                                     break
                             future = future_finish[index] - timedelta(seconds=30)
