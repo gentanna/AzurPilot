@@ -2662,31 +2662,47 @@ class RewardCommission(Dock, UI, InfoHandler):
         limit_tasks = [
             task for task in ['GemsFarming', 'ThreeOilLowCost']
             if self.config.is_task_enabled(task)
-            and self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit', default=False)
+            and self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') != 'do_not_use'
         ]
 
         if limit_tasks:
-            for task in limit_tasks:
-                filter_count = self.config.cross_get(f'{task}.GemsFarming.HighValueCommissionFilterCount')
-                reserve = self.config.cross_get(f'{task}.GemsFarming.HighValueCommissionReserve')
-                filter_count = max(int(filter_count), 1)
-                reserve = max(int(reserve), 1)
-                high_value_count = self._commission_high_value_count(filter_count, total)
-                if high_value_count >= reserve:
-                    logger.info(
-                        f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{reserve}，"
-                        f"延迟任务 '{task}'"
-                    )
-                    self.config.task_delay(
-                        minute=None if future else 120,
-                        target=future,
-                        task=task,
-                    )
-                else:
-                    logger.info(
-                        f"[委托-调度] 高价值委托未达到保留量 {high_value_count}/{reserve}，"
-                        f"继续任务 '{task}'"
-                    )
+            filter_count = self.config.Commission_HighValueCommissionFilterCount                
+            filter_count = max(int(filter_count), 1)                
+            high_value_count = self._commission_high_value_count(filter_count, total)
+            reserve = self.config.Commission_HighValueCommissionReserve                
+            reserve = max(int(reserve), 1)
+            refresh_time = self.config.Commission_HighValueCommissionAverageRefreshTime
+            refresh_time = max(refresh_time, 1)
+            for task in limit_tasks:                                
+                if self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') == 'legacy':                                    
+                    if high_value_count >= reserve:                        
+                        logger.info(
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{reserve}，"
+                            f"延迟任务 '{task}'"
+                        )
+                        self.config.task_delay(target=future, task=task)
+                    else:
+                        logger.info(
+                            f"[委托-调度] 高价值委托未达到保留量 {high_value_count}/{reserve}，"
+                            f"继续任务 '{task}'"
+                        )
+                else:                    
+                    schedule = [3.00, 4.75, 6.30, 7.76, 9.16]
+                    future_excution = []
+                    for i in range(len(future_finish)):
+                        if i - high_value_count >= 0:
+                            future_excution.append(future_finish[i] - timedelta(minutes=schedule[i - high_value_count] * refresh_time))
+                    if len(future_excution):
+                        logger.info(f'[委托-调度] {task}执行时间: {[str(f) for f in future_excution]}')
+                    else:
+                        logger.info(
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{len(future_finish)}，"
+                            f"延迟任务 '{task}'"
+                        )
+                    future_excution.append(future)
+                    future_excution.sort()
+                    future_e = future_excution[0]
+                    self.config.task_delay(target=future_e, task=task)
 
         # 延后出击任务、活动任务、META作战、演习、大世界开荒和大世界每日。
         self.config.get_next_task()
