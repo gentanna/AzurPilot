@@ -544,9 +544,7 @@
       "AllowHighFlagshipLevel": false,
       "AllowLowVanguardLevel": false,
       "DelayTaskIFNoFlagship": false,
-      "CommissionLimit": false,
-      "HighValueCommissionFilterCount": 32,
-      "HighValueCommissionReserve": 2,
+      "CommissionLimit": "do_not_use",
       "VanguardLevelMin": 1,
       "VanguardLevelMax": 125
     },
@@ -647,9 +645,7 @@
       "AllowHighFlagshipLevel": false,
       "AllowLowVanguardLevel": false,
       "DelayTaskIFNoFlagship": false,
-      "CommissionLimit": false,
-      "HighValueCommissionFilterCount": 32,
-      "HighValueCommissionReserve": 2,
+      "CommissionLimit": "do_not_use",
       "VanguardLevelMin": 1,
       "VanguardLevelMax": 125
     },
@@ -750,9 +746,7 @@
       "AllowHighFlagshipLevel": false,
       "AllowLowVanguardLevel": false,
       "DelayTaskIFNoFlagship": false,
-      "CommissionLimit": false,
-      "HighValueCommissionFilterCount": 32,
-      "HighValueCommissionReserve": 2,
+      "CommissionLimit": "do_not_use",
       "VanguardLevelMin": 1,
       "VanguardLevelMax": 28
     },
@@ -2217,6 +2211,11 @@
       "PickMinRarity": "rare",
       "PickLevelOrder": "low_first",
       "NoFreeShipPolicy": "skip"
+    },
+    "AdvancedPlanning": {
+      "HighValueCommissionFilterCount": 32,
+      "HighValueCommissionReserve": 2,
+      "HighValueCommissionAverageRefreshTime": 20
     },
     "Storage": {
       "Storage": {}
