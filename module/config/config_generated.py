@@ -444,9 +444,7 @@ class GeneratedConfig:
     GemsFarming_AllowHighFlagshipLevel = False
     GemsFarming_AllowLowVanguardLevel = False
     GemsFarming_DelayTaskIFNoFlagship = False
-    GemsFarming_CommissionLimit = False
-    GemsFarming_HighValueCommissionFilterCount = 32
-    GemsFarming_HighValueCommissionReserve = 2
+    GemsFarming_CommissionLimit = 'do_not_use'
     GemsFarming_VanguardLevelMin = 1
     GemsFarming_VanguardLevelMax = 125
 
@@ -512,6 +510,11 @@ class GeneratedConfig:
     Commission_PickMinRarity = 'rare'  # common, rare, elite, super_rare
     Commission_PickLevelOrder = 'low_first'  # low_first, high_first
     Commission_NoFreeShipPolicy = 'skip'  # skip, use_fleet
+
+    # 配置组 `AdvancedPlanning`
+    AdvancedPlanning_HighValueCommissionFilterCount = 32
+    AdvancedPlanning_HighValueCommissionReserve = 2
+    AdvancedPlanning_HighValueCommissionAverageRefreshTime = 20
 
     # 配置组 `Tactical`
     Tactical_TacticalFilter = 'SameT4 > SameT3 > SameT2 > SameT1\n> BlueT2 > YellowT2 > RedT2\n> BlueT3 > YellowT3 > RedT3\n> BlueT4 > YellowT4 > RedT4\n> BlueT1 > YellowT1 > RedT1\n> first'

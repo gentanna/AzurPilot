@@ -449,10 +449,13 @@ class RewardCommission(Dock, UI, InfoHandler):
             preset = GeneratedConfig.Commission_PresetFilter
         return preset, DICT_FILTER_PRESET[preset]
 
-    def _commission_high_value_count(self, filter_count, total=None):
+    def _commission_high_value_count(self, filter_count=None, total=None):
         """统计前若干条委托过滤规则匹配的待执行委托数量。"""
         preset, string = self._commission_filter_get()
         COMMISSION_FILTER.load(string)
+        if filter_count is None:
+            filter_count = getattr(self.config, 'AdvancedPlanning_HighValueCommissionFilterCount')               
+            filter_count = max(int(filter_count), 1)
         if total is None:
             total = self.daily.add_by_eq(self.urgent)
         high_value = COMMISSION_FILTER.apply_first(
@@ -2668,31 +2671,45 @@ class RewardCommission(Dock, UI, InfoHandler):
         limit_tasks = [
             task for task in ['GemsFarming', 'ThreeOilLowCost']
             if self.config.is_task_enabled(task)
-            and self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit', default=False)
+            and self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') != 'do_not_use'
         ]
 
-        if limit_tasks:
-            for task in limit_tasks:
-                filter_count = self.config.cross_get(f'{task}.GemsFarming.HighValueCommissionFilterCount')
-                reserve = self.config.cross_get(f'{task}.GemsFarming.HighValueCommissionReserve')
-                filter_count = max(int(filter_count), 1)
-                reserve = max(int(reserve), 1)
-                high_value_count = self._commission_high_value_count(filter_count, total)
-                if high_value_count >= reserve:
-                    logger.info(
-                        f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{reserve}，"
-                        f"延迟任务 '{task}'"
-                    )
-                    self.config.task_delay(
-                        minute=None if future else 120,
-                        target=future,
-                        task=task,
-                    )
+        if limit_tasks:                            
+            high_value_count = self._commission_high_value_count(total=total)                      
+            for task in limit_tasks:                                
+                if self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') == 'legacy':
+                    reserve = getattr(self.config, 'AdvancedPlanning_HighValueCommissionReserve')                 
+                    reserve = max(int(reserve), 1) 
+                    if high_value_count >= reserve:                        
+                        logger.info(
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{reserve}，"
+                            f"延迟任务 '{task}'"
+                        )
+                        self.config.task_delay(target=future, task=task)
+                    else:
+                        logger.info(
+                            f"[委托-调度] 高价值委托未达到保留量 {high_value_count}/{reserve}，"
+                            f"继续任务 '{task}'"
+                        )
                 else:
-                    logger.info(
-                        f"[委托-调度] 高价值委托未达到保留量 {high_value_count}/{reserve}，"
-                        f"继续任务 '{task}'"
-                    )
+                    refresh_time = getattr(self.config, 'AdvancedPlanning_HighValueCommissionAverageRefreshTime') 
+                    refresh_time = max(refresh_time, 1)
+                    schedule = [3.00, 4.75, 6.30, 7.76, 9.16]
+                    future_excution = []
+                    for i in range(len(future_finish)):
+                        if i - high_value_count >= 0:
+                            future_excution.append(future_finish[i] - timedelta(minutes=schedule[i - high_value_count] * refresh_time))
+                    if len(future_excution):
+                        logger.info(f'[委托-调度] {task}执行时间: {[str(f) for f in future_excution]}')
+                    else:
+                        logger.info(
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{len(future_finish)}，"
+                            f"延迟任务 '{task}'"
+                        )
+                    future_excution.append(future)
+                    future_excution.sort()
+                    future_e = future_excution[0]
+                    self.config.task_delay(target=future_e, task=task)
 
         # 延后出击任务、活动任务、META作战、演习、大世界开荒和大世界每日
         self.config.get_next_task()

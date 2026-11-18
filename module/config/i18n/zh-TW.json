@@ -2423,15 +2423,10 @@
     },
     "CommissionLimit": {
       "name": "防止緊急委託數量過多",
-      "help": "啟用後，委託排程會根據以下兩項設定保留高價值委託；達到保留量時延後刷緊急委託任務。"
-    },
-    "HighValueCommissionFilterCount": {
-      "name": "高價值委託過濾器數量",
-      "help": "將目前委託過濾器由前往後的前 X 條普通規則視為高價值規則。tier 和 shortest 等控制標記不計入數量。"
-    },
-    "HighValueCommissionReserve": {
-      "name": "高價值委託保留量",
-      "help": "委託執行後，若仍待執行且符合高價值規則的委託數量達到此值，則延後刷緊急委託任務。"
+      "help": "簡單模式在高價值委託達到保留量時延後刷緊急委託任務/n高級模式依據委託完成時間、高價值委託缺口和高價值緊急委託平均刷新時間智能設置緊急委託任務執行時間。",
+      "do_not_use": "不使用",
+      "legacy": "簡單模式",
+      "advanced": "高級模式"
     },
     "VanguardLevelMin": {
       "name": "前排最低等級",
@@ -2808,6 +2803,24 @@
       "help": "",
       "skip": "跳過該委託",
       "use_fleet": "用艦隊中的船"
+    }
+  },
+  "AdvancedPlanning": {
+    "_info": {
+      "name": "高級規劃",
+      "help": ""
+    },
+    "HighValueCommissionFilterCount": {
+      "name": "高價值委託過濾器數量",
+      "help": "將目前委託過濾器由前往後的前 X 條普通規則視為高價值規則。tier 和 shortest 等控制標記不計入數量。"
+    },
+    "HighValueCommissionReserve": {
+      "name": "高價值委託保留量",
+      "help": "委託執行後，若仍待執行且符合高價值規則的委託數量達到此值，則延後刷緊急委託任務。"
+    },
+    "HighValueCommissionAverageRefreshTime": {
+      "name": "高價值委託平均刷新時間（分鐘）",
+      "help": "緊急委託任務刷新一個高價值緊急委託的平均時間。"
     }
   },
   "Tactical": {

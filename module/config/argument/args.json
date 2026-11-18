@@ -2823,16 +2823,13 @@
         "value": false
       },
       "CommissionLimit": {
-        "type": "checkbox",
-        "value": false
-      },
-      "HighValueCommissionFilterCount": {
-        "type": "input",
-        "value": 32
-      },
-      "HighValueCommissionReserve": {
-        "type": "input",
-        "value": 2
+        "type": "select",
+        "value": "do_not_use",
+        "option": [
+          "do_not_use",
+          "legacy",
+          "advanced"
+        ]
       },
       "VanguardLevelMin": {
         "type": "input",
@@ -3461,16 +3458,13 @@
         "value": false
       },
       "CommissionLimit": {
-        "type": "checkbox",
-        "value": false
-      },
-      "HighValueCommissionFilterCount": {
-        "type": "input",
-        "value": 32
-      },
-      "HighValueCommissionReserve": {
-        "type": "input",
-        "value": 2
+        "type": "select",
+        "value": "do_not_use",
+        "option": [
+          "do_not_use",
+          "legacy",
+          "advanced"
+        ]
       },
       "VanguardLevelMin": {
         "type": "input",
@@ -4100,16 +4094,13 @@
         "value": false
       },
       "CommissionLimit": {
-        "type": "checkbox",
-        "value": false
-      },
-      "HighValueCommissionFilterCount": {
-        "type": "input",
-        "value": 32
-      },
-      "HighValueCommissionReserve": {
-        "type": "input",
-        "value": 2
+        "type": "select",
+        "value": "do_not_use",
+        "option": [
+          "do_not_use",
+          "legacy",
+          "advanced"
+        ]
       },
       "VanguardLevelMin": {
         "type": "input",
@@ -12782,6 +12773,20 @@
           "skip",
           "use_fleet"
         ]
+      }
+    },
+    "AdvancedPlanning": {
+      "HighValueCommissionFilterCount": {
+        "type": "input",
+        "value": 32
+      },
+      "HighValueCommissionReserve": {
+        "type": "input",
+        "value": 2
+      },
+      "HighValueCommissionAverageRefreshTime": {
+        "type": "input",
+        "value": 20
       }
     },
     "Storage": {

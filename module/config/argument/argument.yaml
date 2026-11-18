@@ -994,11 +994,9 @@ GemsFarming:
   AllowHighFlagshipLevel: false
   AllowLowVanguardLevel: false
   DelayTaskIFNoFlagship: false
-  CommissionLimit: false
-  HighValueCommissionFilterCount:
-    type: input
-    value: 32
-  HighValueCommissionReserve: 2
+  CommissionLimit:
+    value: do_not_use
+    option: [do_not_use, legacy, advanced]
   VanguardLevelMin:
     value: 1
     validate: [1, 125]
@@ -1150,6 +1148,16 @@ Commission:
   NoFreeShipPolicy:
     value: skip
     option: [ skip, use_fleet ]
+AdvancedPlanning:
+  HighValueCommissionFilterCount:
+    type: input
+    value: 32
+  HighValueCommissionReserve: 
+    type: input
+    value: 2
+  HighValueCommissionAverageRefreshTime: 
+    type: input
+    value: 20
 Tactical:
   TacticalFilter: |-
     SameT4 > SameT3 > SameT2 > SameT1
