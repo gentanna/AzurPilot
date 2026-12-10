@@ -831,10 +831,9 @@ class AzurLaneAutoScript:
             f'[AzurPilot] 任务 `{task_name}` 因强制定时重启模拟器中断，'
             f'按正常定时重启流程重启模拟器并安排 Restart'
         )
-        if self._try_restart_emulator(planned=True):
-            self.last_emulator_restart_time = time.monotonic()
-        else:
+        if not self._try_restart_emulator(planned=True):
             logger.warning('[AzurPilot] 计划的模拟器重启失败，交由后续调度继续处理')
+        self.last_emulator_restart_time = time.monotonic()            
         self.config.task_call('Restart')
         return 'scheduled_restart'
 
@@ -2936,14 +2935,13 @@ class AzurLaneAutoScript:
                         logger.hr('[AzurPilot] 计划的模拟器重启', level=1)
                         logger.info(f'[AzurPilot] 模拟器已运行 {elapsed_hours:.1f} 小时, '
                                     f'计划重启间隔为 {interval} 小时')
-                        if self._try_restart_emulator(planned=True):
-                            self.last_emulator_restart_time = time.monotonic()
-                            self.is_first_task = False
-                            self.config.task_call('Restart')
-                            del_cached_property(self, 'config')
-                            continue
-                        else:
+                        if not self._try_restart_emulator(planned=True):
                             logger.warning('[AzurPilot] 计划的模拟器重启失败，继续正常运行')
+                        self.last_emulator_restart_time = time.monotonic()
+                        self.is_first_task = False
+                        self.config.task_call('Restart')
+                        del_cached_property(self, 'config')
+                        continue                         
 
                 # 用户关掉连续重启限制后，旧的故障冷却不应再拦下任务。被冷却的
                 # 任务在截止时间之前不会被 get_next_task() 选中，所以必须在取
