@@ -109,6 +109,7 @@
       "WatchdogEnable": false,
       "WatchdogTaskEnable": false,
       "WatchdogTaskTimeout": 120,
+      "LastGetNextTask": 0.0,
       "RestartOperationTimeoutEnable": false,
       "RestartOperationTimeout": 120,
       "LlmAnalysis": false,
