@@ -561,6 +561,11 @@
           99999
         ]
       },
+      "LastGetNextTask": {
+        "type": "input",
+        "value": 0.0,
+        "display": "hide"
+      },
       "RestartOperationTimeoutEnable": {
         "type": "checkbox",
         "value": false
