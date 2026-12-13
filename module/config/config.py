@@ -322,7 +322,7 @@ class AzurLaneConfig(ConfigUpdater, ManualConfig, GeneratedConfig, ConfigWatcher
         return self.task.command.lower() not in ['alas', 'template']
 
     def get_next_task(self):
-        """计算任务队列，设置 pending_task 和 waiting_task。"""
+        """计算任务队列，设置 pending_task 和 waiting_task。"""        
         pending = []
         waiting = []
         error = []
@@ -356,6 +356,9 @@ class AzurLaneConfig(ConfigUpdater, ManualConfig, GeneratedConfig, ConfigWatcher
 
         self.pending_task = pending
         self.waiting_task = waiting
+
+        import time
+        self.cross_set(f'Alas.Error.LastGetNextTask', time.monotonic())
 
     def get_next(self):
         """获取下一个待运行的任务。

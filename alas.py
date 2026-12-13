@@ -752,6 +752,7 @@ class AzurLaneAutoScript:
                 except Exception:
                     timeout_min = WATCHDOG_TASK_TIMEOUT_DEFAULT
                 if timeout_min > 0:
+                    self._watchdog_task_start = getattr(self.config, 'Alas.Error.LastGetNextTask', 0.0)
                     elapsed_task = time.monotonic() - self._watchdog_task_start
                     if elapsed_task > timeout_min * 60:
                         self._watchdog_recover(
@@ -2990,7 +2991,7 @@ class AzurLaneAutoScript:
                 # 激活运行监护：任务执行期间监测日志心跳和运行时间
                 # 防止主线程卡死在 I/O 调用中或陷入逻辑死循环
                 self._watchdog_active = True
-                self._watchdog_task_start = time.monotonic()
+                self._watchdog_task_start = getattr(self.config, 'Alas.Error.LastGetNextTask', 0.0)
                 self._watchdog_task_name = task
                 task_started_at = current_time()
                 daily_summary_run_id = None
