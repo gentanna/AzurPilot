@@ -18,8 +18,9 @@ from math import ceil, exp2, isfinite, log, log1p
 
 VALUE_SCALE = 1_000_000_000
 LN_2 = log(2)
-MIN_BEAM_WIDTH = 128
-BEAM_WIDTH_FACTOR = 16
+MIN_BEAM_WIDTH = 512
+BEAM_WIDTH_FACTOR = 64
+EXACT_DP_MAX_JOBS = 12
 
 
 @dataclass(frozen=True)
@@ -283,8 +284,7 @@ def optimize_commission_plan(
     slots = tuple(sorted(max(int(value), 0) for value in slot_available))
     horizon = max(int(horizon), 0)
     if beam_width is None:
-        # 小规模实例优先保留 n² 个状态；n >= 16 后严格按 16n 线性增长。
-        beam_width = max(MIN_BEAM_WIDTH, min(job_count * job_count, BEAM_WIDTH_FACTOR * job_count))
+        beam_width = max(MIN_BEAM_WIDTH, job_count * BEAM_WIDTH_FACTOR * (1 + job_count // 4))
     else:
         beam_width = int(beam_width)
         if beam_width <= 0:
@@ -322,7 +322,7 @@ def optimize_commission_plan(
     branch_order = tuple(sorted(
         range(len(jobs)),
         key=lambda index: (
-            -base_values[index],
+            -base_values[index] * model.delay_factor(0, jobs[index].deadline),
             jobs[index].duration,
             jobs[index].source_index,
         ),
@@ -345,22 +345,91 @@ def optimize_commission_plan(
         """在单次规划内缓存定点折现，避免跨规划持有模型实例。"""
         return model.delay_factor(start, deadline)
 
+    def solve_exact():
+        """位掩码 DP 精确求解，仅用于小规模实例，保证全局最优。
+
+        状态为 (mask, sorted_slots)，动作总是落在最早槽位，与原束搜索的
+        "非空转列表调度"假设一致；等价委托只展开 branch_order 中首个代表，
+        与原束搜索的 equivalent_seen 去重规则相同。
+
+        Returns:
+            tuple[_StateResult, tuple[CommissionPlanAction, ...], int]:
+            最优累计目标、动作序列、实际计算的状态数。
+        """
+        @lru_cache(maxsize=None)
+        def dp(mask, slots):
+            if not mask or slots[0] >= horizon:
+                # 放弃剩余委托；与原束搜索每层 update_best(state) 的语义一致。
+                return _StateResult(), ()
+            start = slots[0]
+            best_result = _StateResult()
+            best_actions = ()
+            equivalent_seen = set()
+            for job_index in branch_order:
+                if not mask & (1 << job_index):
+                    continue
+                equivalence_key = equivalence_keys[job_index]
+                if equivalence_key in equivalent_seen:
+                    continue
+                equivalent_seen.add(equivalence_key)
+                if start >= limits[job_index]:
+                    continue
+                job = jobs[job_index]
+                factor = delay_factor(start, job.deadline)
+                finish = start + job.duration
+                next_slots = tuple(sorted((*slots[1:], finish)))
+                sub_result, sub_actions = dp(mask ^ (1 << job_index), next_slots)
+                cand = _StateResult(
+                    utility=sub_result.utility + base_values[job_index] * factor,
+                    full_value=sub_result.full_value + full_values[job_index],
+                    makespan=max(sub_result.makespan, finish),
+                    completion_sum=sub_result.completion_sum + finish,
+                    # 当前动作在子问题之前，稳定决胜顺序与原束搜索一致。
+                    order_key=(-job.source_index, *sub_result.order_key),
+                )
+                if cand.rank > best_result.rank:
+                    best_result = cand
+                    best_actions = (
+                        CommissionPlanAction(job_index, start, finish),
+                        *sub_actions,
+                    )
+            return best_result, best_actions
+
+        result, actions = dp(initial_mask, slots)
+        return result, actions, dp.cache_info().misses
+
     def optimistic_rank(state):
         """返回任意后续计划完整比较键的逐项严格乐观上界。"""
         current = state.result
         start = state.slots[0]
-        # 所有真实后续启动都不会早于当前最早槽位。假设每个可行委托都能同时
-        # 在该时刻启动，会高估折现价值和可选未折现价值，因此是严格安全上界。
+        k = len(state.slots)
+        remaining = [
+            i for i in branch_order
+            if state.mask & (1 << i) and start < limits[i]
+            ]
+        remaining.sort(key=lambda i: -(
+            base_values[i] * delay_factor(start, jobs[i].deadline)
+            ))
+        if not remaining:
+            return (
+                current.utility, current.full_value,
+                -current.makespan, -current.completion_sum,
+                (*current.order_key, order_sentinel),
+                )
+
+        min_dur = min(jobs[i].duration for i in remaining)
+
         future_utility = 0
         future_full_value = 0
-        if start < horizon:
-            for index in branch_order:
-                if not state.mask & (1 << index) or start >= limits[index]:
-                    continue
-                future_utility += (
-                    base_values[index] * delay_factor(start, jobs[index].deadline)
-                )
-                future_full_value += full_values[index]
+        for j, i in enumerate(remaining):
+            # 第 j//k 轮才能排到；每一轮至少 min_dur 秒
+            optimistic_start = start + (j // k) * min_dur
+            if optimistic_start >= limits[i]:
+                continue
+            future_utility += (
+                base_values[i] * delay_factor(optimistic_start, jobs[i].deadline)
+            )
+            future_full_value += full_values[i]
         return (
             current.utility + future_utility,
             current.full_value + future_full_value,
@@ -385,79 +454,90 @@ def optimize_commission_plan(
             best = state.result
             best_state = state
 
-    frontier = ((root, optimistic_rank(root)),)
-    while frontier:
-        candidates = []
-        for state, state_upper_rank in frontier:
-            update_best(state)
-            start = state.slots[0]
-            if not state.mask or start >= horizon or state_upper_rank <= best.rank:
+    if job_count <= EXACT_DP_MAX_JOBS:
+        best, best_actions, state_count = solve_exact()
+        pruned_state_count = 0
+        effective_beam_width = job_count
+        global_upper_rank = best.rank
+        optimality_proven = True
+    else:
+        frontier = ((root, optimistic_rank(root)),)
+        while frontier:
+            candidates = []
+            for state, state_upper_rank in frontier:
+                update_best(state)
+                start = state.slots[0]
+                if not state.mask or start >= horizon or state_upper_rank <= best.rank:
+                    continue
+                state_count += 1
+
+                # 完全等价的委托在任意位置互换都不改变价值、可行性或完成时间；
+                # 稳定决胜必然选择 source_index 最小者先出现，因此每类只展开首个代表。
+                equivalent_seen = set()
+                for job_index in remaining_indices(state.mask):
+                    equivalence_key = equivalence_keys[job_index]
+                    if equivalence_key in equivalent_seen:
+                        continue
+                    equivalent_seen.add(equivalence_key)
+                    if start >= limits[job_index]:
+                        continue
+                    job = jobs[job_index]
+                    # 必须使用委托自己的原始 deadline。limits 还包含服务器刷新边界，
+                    # 后者只限制搜索范围，不应成为紧急委托的价值惩罚来源。
+                    factor = delay_factor(start, job.deadline)
+                    finish = start + job.duration
+                    next_slots = tuple(sorted((*state.slots[1:], finish)))
+                    action = CommissionPlanAction(job_index, start, finish)
+                    next_result = _StateResult(
+                        utility=state.result.utility + base_values[job_index] * factor,
+                        full_value=state.result.full_value + full_values[job_index],
+                        makespan=max(state.result.makespan, finish),
+                        completion_sum=state.result.completion_sum + finish,
+                        order_key=(*state.result.order_key, -job.source_index),
+                    )
+                    child = _BeamState(
+                        state.mask ^ (1 << job_index),
+                        next_slots,
+                        next_result,
+                        state,
+                        action,
+                    )
+                    update_best(child)
+                    child_upper_rank = optimistic_rank(child)
+                    if child_upper_rank > best.rank:
+                        candidates.append((child, child_upper_rank))
+
+            if len(candidates) <= beam_width:
+                frontier = tuple(candidates)
                 continue
-            state_count += 1
 
-            # 完全等价的委托在任意位置互换都不改变价值、可行性或完成时间；
-            # 稳定决胜必然选择 source_index 最小者先出现，因此每类只展开首个代表。
-            equivalent_seen = set()
-            for job_index in remaining_indices(state.mask):
-                equivalence_key = equivalence_keys[job_index]
-                if equivalence_key in equivalent_seen:
+            kept = nlargest(
+                beam_width,
+                candidates,
+                key=lambda item: beam_rank(*item),
+            )
+            kept_ids = {id(state) for state, _ in kept}
+            for state, upper_rank in candidates:
+                if id(state) in kept_ids:
                     continue
-                equivalent_seen.add(equivalence_key)
-                if start >= limits[job_index]:
-                    continue
-                job = jobs[job_index]
-                # 必须使用委托自己的原始 deadline。limits 还包含服务器刷新边界，
-                # 后者只限制搜索范围，不应成为紧急委托的价值惩罚来源。
-                factor = delay_factor(start, job.deadline)
-                finish = start + job.duration
-                next_slots = tuple(sorted((*state.slots[1:], finish)))
-                action = CommissionPlanAction(job_index, start, finish)
-                next_result = _StateResult(
-                    utility=state.result.utility + base_values[job_index] * factor,
-                    full_value=state.result.full_value + full_values[job_index],
-                    makespan=max(state.result.makespan, finish),
-                    completion_sum=state.result.completion_sum + finish,
-                    order_key=(*state.result.order_key, -job.source_index),
-                )
-                child = _BeamState(
-                    state.mask ^ (1 << job_index),
-                    next_slots,
-                    next_result,
-                    state,
-                    action,
-                )
-                update_best(child)
-                child_upper_rank = optimistic_rank(child)
-                if child_upper_rank > best.rank:
-                    candidates.append((child, child_upper_rank))
+                pruned_state_count += 1
+                if discarded_upper_rank is None or upper_rank > discarded_upper_rank:
+                    discarded_upper_rank = upper_rank
+            frontier = tuple(kept)
 
-        if len(candidates) <= beam_width:
-            frontier = tuple(candidates)
-            continue
-
-        kept = nlargest(
-            beam_width,
-            candidates,
-            key=lambda item: beam_rank(*item),
+        actions = []
+        state = best_state
+        while state.action is not None:
+            actions.append(state.action)
+            state = state.parent
+        best_actions = tuple(reversed(actions))
+        global_upper_rank = best.rank
+        if discarded_upper_rank is not None and discarded_upper_rank > global_upper_rank:
+            global_upper_rank = discarded_upper_rank
+        effective_beam_width = beam_width
+        optimality_proven = (
+            discarded_upper_rank is None or discarded_upper_rank <= best.rank
         )
-        kept_ids = {id(state) for state, _ in kept}
-        for state, upper_rank in candidates:
-            if id(state) in kept_ids:
-                continue
-            pruned_state_count += 1
-            if discarded_upper_rank is None or upper_rank > discarded_upper_rank:
-                discarded_upper_rank = upper_rank
-        frontier = tuple(kept)
-
-    actions = []
-    state = best_state
-    while state.action is not None:
-        actions.append(state.action)
-        state = state.parent
-    best_actions = tuple(reversed(actions))
-    global_upper_rank = best.rank
-    if discarded_upper_rank is not None and discarded_upper_rank > global_upper_rank:
-        global_upper_rank = discarded_upper_rank
 
     score = [0] * tier_count
     for action in best_actions:
@@ -477,10 +557,10 @@ def optimize_commission_plan(
         value_scale=top_value_scale,
         state_count=state_count,
         pruned_state_count=pruned_state_count,
-        beam_width=beam_width,
+        beam_width=effective_beam_width,
         utility_upper_bound=global_upper_rank[0],
         full_value_upper_bound=global_upper_rank[1],
-        optimality_proven=(discarded_upper_rank is None or discarded_upper_rank <= best.rank),
+        optimality_proven=optimality_proven,
     ), jobs
 
 
