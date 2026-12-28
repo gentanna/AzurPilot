@@ -568,32 +568,44 @@ class RewardCommission(Dock, UI, InfoHandler):
 
             plan_time = current_time()
             server_update = getattr(self.config, 'Scheduler_ServerUpdate', '00:00')
-            horizon_time = get_server_next_update(server_update)
+            daily_refresh_time = get_server_next_update(server_update)
+            daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
+            horizon_time = plan_time + timedelta(hours=8)
             horizon = int((horizon_time - plan_time).total_seconds())
-            if horizon <= 0:
-                horizon = 24 * 60 * 60
-                horizon_time = plan_time + timedelta(seconds=horizon)
+              
+            high_value_count = self._commission_high_value_count(total=total)
+            plan_quota = max(high_value_count, 16 - high_value_count)
 
             jobs = []
             source_index = 0
             for tier_index, tier in enumerate(tiers):
                 for filter_index, comm in tier:
-                    # 规划层只接受统一的有限截止时间。源数据的 None 仅表示游戏
-                    # 没有显式倒计时，此时使用本轮实际服务器刷新时刻。
-                    deadline_time = getattr(comm, 'deadline_time', None) or horizon_time
-                    deadline = int((deadline_time - plan_time).total_seconds())
-                    if deadline <= 0:
-                        logger.info(f'[委托-规划] 忽略已过期委托: {comm}')
-                        continue
-                    jobs.append(CommissionPlanJob(
-                        source_index=source_index,
-                        tier=tier_index,
-                        duration=max(int(comm.duration.total_seconds()), 1),
-                        deadline=deadline,
-                        commission=comm,
-                        filter_index=filter_index,
-                    ))
-                    source_index += 1
+                    if source_index < plan_quota:
+                        duration_time = getattr(comm, 'duration', None)
+                        duration = max(int(duration_time.total_seconds()), 1)
+
+                        # 规划层只接受统一的有限截止时间。源数据的 None 仅表示游戏                    
+                        deadline_time = getattr(comm, 'deadline_time', None)
+                        # 没有显式倒计时，能在服务器刷新前完成的设置为本轮实际服务器刷新时刻再减运行时间，
+                        # 不能的设置为本轮实际服务器刷新时刻再加 12 个小时。
+                        if deadline_time is None:
+                            if duration_time < daily_refresh_time - timedelta(minutes=2) - plan_time:
+                                deadline_time = daily_refresh_time - timedelta(minutes=2) - duration_time
+                            else:
+                                deadline_time = daily_refresh_time + timedelta(hours=12)
+                        deadline = int((deadline_time - plan_time).total_seconds())
+                        if deadline <= 0:
+                            logger.info(f'[委托-规划] 忽略已过期委托: {comm}')
+                            continue
+                        jobs.append(CommissionPlanJob(
+                            source_index=source_index,
+                            tier=tier_index,
+                            duration=duration,
+                            deadline=deadline,
+                            commission=comm,
+                            filter_index=filter_index,
+                        ))
+                        source_index += 1
 
             slot_available = [max(int(comm.duration.total_seconds()), 0) for comm in running_list]
             slot_available.extend([0] * max(self.max_commission - self.running_count, 0))
