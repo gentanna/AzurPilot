@@ -449,8 +449,8 @@ class RewardCommission(Dock, UI, InfoHandler):
             preset = GeneratedConfig.Commission_PresetFilter
         return preset, DICT_FILTER_PRESET[preset]
 
-    def _commission_high_value_count(self, filter_count=None, total=None):
-        """统计前若干条委托过滤规则匹配的待执行委托数量。"""
+    def _commission_high_value(self, filter_count=None, total=None, next_run=None):
+        """统计前若干条委托过滤规则匹配的待执行委托。"""
         preset, string = self._commission_filter_get()
         COMMISSION_FILTER.load(string)
         if filter_count is None:
@@ -463,13 +463,41 @@ class RewardCommission(Dock, UI, InfoHandler):
             count=filter_count,
             func=self._commission_check,
         )
+        if next_run is None:
+            high_value_detect = high_value
+        else:
+            high_value_detect = []
+            high_value_discarded = []
+            for comm in high_value:
+                if comm.deadline_time is not None:
+                    if comm.deadline_time <= next_run:
+                        logger.info(
+                            f'[委托-调度] 下次委托接取前过期，忽视委托：{comm.name}'
+                        )
+                        high_value_discarded.append(comm)                                                           
+                        continue
+                high_value_detect.append(comm)
+            if len(high_value_discarded):
+                instance = self.config.config_name
+                content = '将过期委托列表\n'
+                content += '\n\n'.join(
+                    f'{comm.name}\n'
+                    f'截止时间：{comm.deadline_time:%Y-%m-%d %H:%M:%S}\n'
+                    for comm in high_value_discarded
+                )
+                handle_notify(
+                    self.config.Error_OnePushConfig,
+                    title=f'AzurPilot <{instance}> 放弃委托',
+                    content=content,
+                )
+
         logger.info(
             f'[委托-调度] 高价值过滤器: {preset} 前{filter_count}条，'
-            f'待执行委托: {len(high_value)}'
+            f'待执行委托: {len(high_value_detect)}'
         )
-        for comm in high_value:
+        for comm in high_value_detect:
             logger.info(comm)
-        return len(high_value)
+        return high_value_detect
 
     def _commission_choose_legacy(self, daily, urgent):
         """按过滤器顺序贪心选择委托，保持默认传统行为。"""
@@ -572,8 +600,8 @@ class RewardCommission(Dock, UI, InfoHandler):
             daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
             horizon_time = plan_time + timedelta(hours=8)
             horizon = int((horizon_time - plan_time).total_seconds())
-              
-            high_value_count = self._commission_high_value_count(total=total)
+                
+            high_value_count = len(self._commission_high_value(total))
             plan_quota = max(high_value_count, 16 - high_value_count)
 
             jobs = []
@@ -2674,9 +2702,12 @@ class RewardCommission(Dock, UI, InfoHandler):
        
         # 调度
         plan_time = current_time()
+        server_update = getattr(self.config, 'Scheduler_ServerUpdate', '00:00')
+        daily_refresh_time = get_server_next_update(server_update)
+        daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)        
         logger.hr('调度委托', level=1) 
-        logger.info(f'[委托-完成] 委托完成时间: {[str(f) for f in future_finish]}')           
-        self.config.task_delay(target=future)
+        logger.info(f'[委托-完成] 委托完成时间: {[str(f) for f in future_finish]}')   
+        future_p = future
 
         # 延迟钻石 farming / 三油低耗任务
         # 遍历使用 GemsFarming 配置组的任务，检查是否启用且开启了 CommissionLimit
@@ -2686,8 +2717,9 @@ class RewardCommission(Dock, UI, InfoHandler):
             and self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') != 'do_not_use'
         ]
 
-        if limit_tasks:                            
-            high_value_count = self._commission_high_value_count(total=total)                      
+        if limit_tasks:                  
+            high_value = self._commission_high_value(total=total, next_run = future)
+            high_value_count = len(high_value)            
             for task in limit_tasks:                                
                 if self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') == 'legacy':
                     reserve = getattr(self.config, 'AdvancedPlanning_HighValueCommissionReserve')                 
@@ -2703,26 +2735,49 @@ class RewardCommission(Dock, UI, InfoHandler):
                             f"[委托-调度] 高价值委托未达到保留量 {high_value_count}/{reserve}，"
                             f"继续任务 '{task}'"
                         )
-                else:
+                else:                    
                     refresh_time = getattr(self.config, 'AdvancedPlanning_HighValueCommissionAverageRefreshTime') 
                     refresh_time = max(refresh_time, 1)
-                    schedule = [3.00, 4.75, 6.30, 7.76, 9.16]
+                    schedule = [4.61, 6.64, 8.41, 10.05, 11.61, 13.11, 14.57, 16.00, 17.41, 18.79]
+
+                    # 预测委托接取
+                    future_predict = list(future_finish)    
+                    high_value_duration = sorted([comm.duration for comm in high_value if comm is not None])
+                    if len(future_predict) > high_value_count:
+                        for _ in range(len(future_predict) - high_value_count):
+                            high_value_duration.append(timedelta(hours=1))
+                    for i in range(len(future_predict)):
+                        future_predict.append(future_predict[i] + high_value_duration[i])
+                        future_predict.sort()
+                    logger.info(f'[委托-完成] 预测委托完成时间: {[str(f) for f in future_predict]}')
+
                     future_excution = []
-                    for i in range(len(future_finish)):
-                        if i - high_value_count >= 0:
-                            future_excution.append(future_finish[i] - timedelta(minutes=schedule[i - high_value_count] * refresh_time))
+                    for i in range(len(future_predict)):
+                        forecast_refresh_count = 10 if future_predict[i] >= daily_refresh_time else 0
+                        if i - high_value_count - forecast_refresh_count >= 0:
+                            future_t = future_predict[i] - timedelta(minutes=schedule[i - high_value_count - forecast_refresh_count] * refresh_time)
+                            if not (future_predict[i] <= daily_refresh_time or future_t >= daily_refresh_time + timedelta(minutes=20)):
+                                future_t -= timedelta(minutes=20)
+                            future_excution.append(future_t)
                     if len(future_excution):
                         logger.info(f'[委托-调度] {task}执行时间: {[str(f) for f in future_excution]}')
                     else:
+                        forecast_refresh_count = len([f for f in future_predict if f >= daily_refresh_time])
                         logger.info(
-                            f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{len(future_finish)}，"
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count + forecast_refresh_count}/{len(future_predict)}，"
                             f"延迟任务 '{task}'"
                         )
                     future_excution.append(future)
                     future_excution.sort()
                     future_e = future_excution[0]
                     self.config.task_delay(target=future_e, task=task)
+                    # 提前委托执行以避免紧急委托刷取过多
+                    if future - future_e > timedelta(minutes=2 * refresh_time):
+                        logger.info("[委托-调度] 间隔时间过长，提前任务 'commission'")                      
+                        future_p = min(future_p, (future_e + min(timedelta(minutes=1.5 * refresh_time), (future - future_e) / 2)).replace(second=0))
 
+        # 延后委托
+        self.config.task_delay(target=future_p)
         # 延后出击任务、活动任务、META作战、演习、大世界开荒和大世界每日
         self.config.get_next_task()
         for task in (self.config.pending_task + self.config.waiting_task):
