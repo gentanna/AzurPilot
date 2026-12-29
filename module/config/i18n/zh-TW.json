@@ -2837,6 +2837,14 @@
     "DiscardableCommissionList": {
       "name": "可放棄委託列表",
       "help": "填寫可放棄的高價值委託過濾規則，可放棄委託時間配額不足時按名單順序保留，超出部分將被放棄。"
+    },
+    "MaintenaceStart": {
+      "name": "維護開始時間",
+      "help": ""
+    },
+    "MaintenaceEnd": {
+      "name": "維護結束時間",
+      "help": ""
     }
   },
   "Tactical": {

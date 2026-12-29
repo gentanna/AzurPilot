@@ -1170,6 +1170,8 @@ AdvancedPlanning:
   DiscardableCommissionList:
     type: textarea
     value: ""
+  MaintenaceStart: 2020-01-01 00:00:00
+  MaintenaceEnd: 2020-01-01 00:00:00
 
 Tactical:
   TacticalFilter: |-
