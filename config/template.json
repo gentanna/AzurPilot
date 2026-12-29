@@ -2215,7 +2215,11 @@
     "AdvancedPlanning": {
       "HighValueCommissionFilterCount": 32,
       "HighValueCommissionReserve": 2,
-      "HighValueCommissionAverageRefreshTime": 20
+      "HighValueCommissionAverageRefreshTime": 20,
+      "DailyCommissionQuota": 10,
+      "GemCommissionQuota": 7,
+      "GemCommissionAverageRefreshTime": 80,
+      "DiscardableCommissionList": null
     },
     "Storage": {
       "Storage": {}

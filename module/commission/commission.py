@@ -330,6 +330,7 @@ class RewardCommission(Dock, UI, InfoHandler):
         running_count (int): 正在运行的委托数量
         max_commission (int): 最大可同时运行的委托数量，默认 4。
             当存在活动委托（daily_event）时提升为 5。
+        high_value_ignored (list): 被忽视的高价值委托列表
     """
 
     daily: SelectedGrids
@@ -339,6 +340,7 @@ class RewardCommission(Dock, UI, InfoHandler):
     comm_choose: SelectedGrids
     running_count = 0
     max_commission = 4
+    high_value_ignored = []
 
     def _commission_detect(self, image):
         """
@@ -404,19 +406,19 @@ class RewardCommission(Dock, UI, InfoHandler):
 
     def _commission_choose(self, daily, urgent):
         """根据实验开关分派委托选择算法。"""
-        blacklist = self._commission_blacklist()
+        blacklist = self._commission_list()
         if blacklist:
-            logger.attr('委托黑名单', ', '.join(blacklist))
+            logger.attr('委托黑名单', ', '.join(blacklist))        
         dynamic = bool(getattr(self.config, 'Commission_DynamicProgramming', False))
         logger.attr('委托选择算法', '动态规划（实验性）' if dynamic else '传统贪心策略')
         if dynamic:
             return self._commission_choose_dynamic(daily, urgent)
         return self._commission_choose_legacy(daily, urgent)
 
-    def _commission_blacklist(self):
+    def _commission_list(self, name='Commission_Blacklist'):
         """解析以英文半角逗号分隔的委托过滤规则。"""
         blacklist = []
-        raw = getattr(self.config, 'Commission_Blacklist', '') or ''
+        raw = getattr(self.config, name, '') or ''
         for rule in str(raw).split(','):
             rule = rule.strip()
             if not rule:
@@ -427,11 +429,71 @@ class RewardCommission(Dock, UI, InfoHandler):
 
     def _commission_is_blacklisted(self, commission):
         """检查委托是否匹配任一黑名单过滤规则。"""
-        for rule in self._commission_blacklist():
+        for rule in self._commission_list():
             parsed = COMMISSION_FILTER.parse_filter(rule)
             if COMMISSION_FILTER.apply_filter_to_obj(commission, parsed):
                 return True
         return False
+
+    def _commission_high_value_ignored(self):
+        """统计被忽视的前若干条委托过滤规则匹配的待执行委托"""
+        preset, string = self._commission_filter_get()
+        COMMISSION_FILTER.load(string)
+        filter_count = getattr(self.config, 'AdvancedPlanning_HighValueCommissionFilterCount')               
+        filter_count = max(int(filter_count), 1)
+        total = self.daily.add_by_eq(self.urgent)
+        high_value = COMMISSION_FILTER.apply_first(
+            total.grids,
+            count=filter_count,
+            func=self._commission_check,
+        )
+        daily_refresh_count = getattr(self.config, 'AdvancedPlanning_DailyCommissionQuota')
+        daily_refresh_count = daily_refresh_count if daily_refresh_count >= 0 else 10 + daily_refresh_count
+        daily_refresh_count -= len([comm for comm in high_value if (comm.is_daily_commission and not comm.deadline_time)])
+        gem_refresh_count = getattr(self.config, 'AdvancedPlanning_GemCommissionQuota')
+        gem_refresh_count = gem_refresh_count if gem_refresh_count >= 0 else 7 + gem_refresh_count
+        gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
+        shedule = [1.61, 3.00, 4.28, 5.52, 6.73, 7.91, 9.08]
+        high_value_duration = timedelta(hours=1.5 * daily_refresh_count)
+        if gem_refresh_count:
+            high_value_duration += timedelta(hours=0.7 * shedule[gem_refresh_count - 1] / 0.12)
+        plan_time = current_time()
+        for f in total.get('finish_time'):
+           if f is not None:
+               high_value_duration += f - plan_time
+        discardableList = self._commission_list(name='AdvancedPlanning_DiscardableCommissionList')
+        for comm in high_value:
+            discardable = False
+            for rule in discardableList:
+                parsed = COMMISSION_FILTER.parse_filter(rule)            
+                if COMMISSION_FILTER.apply_filter_to_obj(comm, parsed):
+                    discardable = True
+                    break
+            if not discardable:
+                high_value_duration += comm.duration         
+        server_update = getattr(self.config, 'Scheduler_ServerUpdate', '00:00')
+        daily_refresh_time = get_server_next_update(server_update)
+        daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
+        discardable_time_quota = (daily_refresh_time - plan_time + timedelta(hours=3)).total_seconds() * 2.5 // 3600 - high_value_duration.total_seconds() // 3600
+        high_value_ignored = []
+        for rule in discardableList:
+            parsed = COMMISSION_FILTER.parse_filter(rule)
+            for comm in high_value:
+                if COMMISSION_FILTER.apply_filter_to_obj(comm, parsed):
+                    if discardable_time_quota >= comm.duration.total_seconds() // 3600:
+                        discardable_time_quota -= comm.duration.total_seconds() // 3600
+                    elif comm not in high_value_ignored:
+                        high_value_ignored.append(comm)
+        if len(high_value_ignored) and len(high_value) - len(high_value_ignored) < self.max_commission - self.running_count:
+            for _ in range(min(len(high_value_ignored), self.max_commission - self.running_count - len(high_value))):
+                high_value_ignored.pop(0)
+        return high_value_ignored
+
+    def _commission_is_ignored(self, commission):
+        """检查委托是否应忽视。"""
+        if commission in self.high_value_ignored:
+            return True
+        return False        
 
     def _commission_filter_get(self):
         """获取当前时段实际生效的委托过滤器。"""
@@ -458,14 +520,21 @@ class RewardCommission(Dock, UI, InfoHandler):
             filter_count = max(int(filter_count), 1)
         if total is None:
             total = self.daily.add_by_eq(self.urgent)
-        high_value = COMMISSION_FILTER.apply_first(
+        if next_run is None:
+            high_value_detect = COMMISSION_FILTER.apply_first(
+            total.grids,
+            count=filter_count,
+            func=self._commission_check_extra,
+            )
+        else:
+            high_value = COMMISSION_FILTER.apply_first(
             total.grids,
             count=filter_count,
             func=self._commission_check,
-        )
-        if next_run is None:
-            high_value_detect = high_value
-        else:
+            )
+            gem_refresh_count = getattr(self.config, 'AdvancedPlanning_GemCommissionQuota')
+            gem_refresh_count = gem_refresh_count if gem_refresh_count >= 0 else 7 + gem_refresh_count
+            gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
             high_value_detect = []
             high_value_discarded = []
             for comm in high_value:
@@ -476,7 +545,14 @@ class RewardCommission(Dock, UI, InfoHandler):
                         )
                         high_value_discarded.append(comm)                                                           
                         continue
-                high_value_detect.append(comm)
+                else:
+                    if gem_refresh_count:
+                        logger.info(
+                            f'[委托-调度] 存在未使用钻石委托，忽视本日刷新委托：{comm.name}'
+                        )
+                        continue
+                if not (gem_refresh_count and self._commission_is_ignored(comm)):
+                    high_value_detect.append(comm)
             if len(high_value_discarded):
                 instance = self.config.config_name
                 content = '将过期委托列表\n'
@@ -490,7 +566,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                     title=f'AzurPilot <{instance}> 放弃委托',
                     content=content,
                 )
-
+                       
         logger.info(
             f'[委托-调度] 高价值过滤器: {preset} 前{filter_count}条，'
             f'待执行委托: {len(high_value_detect)}'
@@ -510,7 +586,7 @@ class RewardCommission(Dock, UI, InfoHandler):
 
         # tier 和 shortest 是实验模型控制标记，传统策略不把它们当作委托。
         COMMISSION_FILTER.load(string)
-        run = SelectedGrids(COMMISSION_FILTER.apply(total.grids, func=self._commission_check))
+        run = SelectedGrids(COMMISSION_FILTER.apply(total.grids, func=self._commission_check_extra))
         run = run.delete(SelectedGrids(['tier', 'shortest']))
         logger.attr('过滤排序', ' > '.join(str(comm) for comm in run))
 
@@ -521,7 +597,7 @@ class RewardCommission(Dock, UI, InfoHandler):
             if candidate.count:
                 logger.info('[委托-选择] 委托数量不足，添加耗时最短的委托（每日和紧急）')
                 COMMISSION_FILTER.load(SHORTEST_FILTER)
-                shortest = COMMISSION_FILTER.apply(candidate[::-1], func=self._commission_check)
+                shortest = COMMISSION_FILTER.apply(candidate[::-1], func=self._commission_check_extra)
                 run = run.add_by_eq(SelectedGrids(shortest))
                 logger.attr('过滤排序', ' > '.join(str(comm) for comm in run))
             else:
@@ -577,7 +653,7 @@ class RewardCommission(Dock, UI, InfoHandler):
 
         # 旧配置没有 tier 时，每条规则仍视作独立层级。
         COMMISSION_FILTER.load(string)
-        tiers = COMMISSION_FILTER.apply_tiers(total.grids, func=self._commission_check)
+        tiers = COMMISSION_FILTER.apply_tiers(total.grids, func=self._commission_check_extra)
         candidates = SelectedGrids([comm for tier in tiers for _, comm in tier])
         self.comm_choose = candidates
         logger.hr('委托最优策略', level=2)
@@ -600,9 +676,18 @@ class RewardCommission(Dock, UI, InfoHandler):
             daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
             horizon_time = plan_time + timedelta(hours=8)
             horizon = int((horizon_time - plan_time).total_seconds())
-                
-            high_value_count = len(self._commission_high_value(total))
-            plan_quota = max(high_value_count, 16 - high_value_count)
+               
+            high_value = self._commission_high_value(total=total)
+            high_value_count = len(high_value)
+            gem_refresh_count = getattr(self.config, 'AdvancedPlanning_GemCommissionQuota')
+            gem_refresh_count = gem_refresh_count if gem_refresh_count >= 0 else 7 + gem_refresh_count
+            gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
+            daily_remain_count = getattr(self.config, 'AdvancedPlanning_DailyCommissionQuota')
+            daily_remain_count = daily_remain_count if daily_remain_count >= 0 else 10 + daily_remain_count
+            if gem_refresh_count:
+                plan_quota = max(high_value_count, 24 - high_value_count)
+            else:
+                plan_quota = max(high_value_count, 16 - high_value_count)            
 
             jobs = []
             source_index = 0
@@ -614,13 +699,16 @@ class RewardCommission(Dock, UI, InfoHandler):
 
                         # 规划层只接受统一的有限截止时间。源数据的 None 仅表示游戏                    
                         deadline_time = getattr(comm, 'deadline_time', None)
-                        # 没有显式倒计时，能在服务器刷新前完成的设置为本轮实际服务器刷新时刻再减运行时间，
-                        # 不能的设置为本轮实际服务器刷新时刻再加 12 个小时。
                         if deadline_time is None:
                             if duration_time < daily_refresh_time - timedelta(minutes=2) - plan_time:
                                 deadline_time = daily_refresh_time - timedelta(minutes=2) - duration_time
+                                if comm.is_daily_commission:
+                                    deadline_time = min(deadline_time, max(plan_time + timedelta(minutes=30), deadline_time - (daily_remain_count // 4) * timedelta(hours=2)))
+                                    daily_remain_count -= 1
                             else:
                                 deadline_time = daily_refresh_time + timedelta(hours=12)
+                        elif comm.is_gem_commission:
+                            deadline_time = min(deadline_time, daily_refresh_time)
                         deadline = int((deadline_time - plan_time).total_seconds())
                         if deadline <= 0:
                             logger.info(f'[委托-规划] 忽略已过期委托: {comm}')
@@ -769,8 +857,23 @@ class RewardCommission(Dock, UI, InfoHandler):
         if not commission.valid or commission.status != 'pending':
             return False
         if self._commission_is_blacklisted(commission):
-            return False
+            return False        
         if not self.config.Commission_DoMajorCommission and commission.category_str == 'major':
+            return False
+        return True
+
+    def _commission_check_extra(self, commission):
+        """检查委托是否符合执行条件，额外过滤掉被忽视的高价值委托        
+
+        Args:
+            commission (Commission): 待检查的委托对象。
+
+        Returns:
+            bool: 委托是否可以被选择执行。
+        """
+        if not self._commission_check(commission):
+            return False
+        if self._commission_is_ignored(commission):
             return False
         return True
 
@@ -933,6 +1036,13 @@ class RewardCommission(Dock, UI, InfoHandler):
 
         self.daily = daily
         self.urgent = urgent
+        if full_scan:
+            self.high_value_ignored = self._commission_high_value_ignored()
+            if len(self.high_value_ignored):
+                logger.hr('忽视委托', level=2)
+                logger.info('[委托-忽视] 超出时间配额，忽视以下委托')
+                for comm in self.high_value_ignored:
+                    logger.info(comm)
         if self.running_count < self.max_commission: 
             if full_scan:
                 self.daily_choose, self.urgent_choose = self._commission_choose(self.daily, self.urgent)
@@ -1639,7 +1749,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                     current.call('convert_to_night')  # 将额外委托转换为夜间委托
                 if current.count >= 1:
                     current = current[0]
-                    if not self._commission_check(current):
+                    if not self._commission_check_extra(current):
                         logger.warning(f'[委托-启动] 当前委托已被过滤: {current.name}')
                         return False
                     if current == comm:
@@ -1693,7 +1803,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                 # 不同扫描中委托信息相同，但位置可能不同。
                 current = None
                 for new_comm in new:
-                    if self._commission_check(new_comm) and new_comm == comm:
+                    if self._commission_check_extra(new_comm) and new_comm == comm:
                         current = new_comm
                 if current is not None:
                     for _ in range(2):
@@ -1741,7 +1851,9 @@ class RewardCommission(Dock, UI, InfoHandler):
                 else:
                     self._commission_mode_reset()                                       
                 if self._commission_find_and_start(comm, is_urgent=False):
-                    comm.convert_to_running()
+                    if comm.is_daily_commission and comm.deadline_time is None:
+                        setattr(self.config, 'AdvancedPlanning_DailyCommissionQuota', getattr(self.config, 'AdvancedPlanning_DailyCommissionQuota') - 1)
+                    comm.convert_to_running()                                            
                 else:
                     return                
         if self.urgent_choose:
@@ -1757,6 +1869,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                 if self._commission_find_and_start(comm, is_urgent=True):
                     comm.convert_to_running()
                     if comm.is_gem_commission:
+                        setattr(self.config, 'AdvancedPlanning_GemCommissionQuota', getattr(self.config, 'AdvancedPlanning_GemCommissionQuota') - 1)
                         try:
                             from module.statistics.cl1_database import db as cl1_db
                             cl1_db.add_running_gem_commission(
@@ -2718,12 +2831,21 @@ class RewardCommission(Dock, UI, InfoHandler):
         ]
 
         if limit_tasks:                  
-            high_value = self._commission_high_value(total=total, next_run = future)
-            high_value_count = len(high_value)            
+            high_value = self._commission_high_value(total=total, next_run=future)
+            high_value_count = len(high_value)
+            gem_refresh_count = getattr(self.config, 'AdvancedPlanning_GemCommissionQuota')
+            gem_refresh_count = gem_refresh_count if gem_refresh_count >= 0 else 7 + gem_refresh_count
+            gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
+            if gem_refresh_count:
+                daily_refresh_count = 0
+            else:
+                daily_refresh_count = getattr(self.config, 'AdvancedPlanning_DailyCommissionQuota')
+                daily_refresh_count = daily_refresh_count if daily_refresh_count >= 0 else 10 + daily_refresh_count
+                daily_refresh_count -= len([comm for comm in high_value if (comm.is_daily_commission and not comm.deadline_time)])                        
             for task in limit_tasks:                                
-                if self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') == 'legacy':
+                if self.config.cross_get(keys=f'{task}.GemsFarming.CommissionLimit') == 'legacy': 
                     reserve = getattr(self.config, 'AdvancedPlanning_HighValueCommissionReserve')                 
-                    reserve = max(int(reserve), 1) 
+                    reserve = max(int(reserve), 1)
                     if high_value_count >= reserve:                        
                         logger.info(
                             f"[委托-调度] 高价值委托达到保留量 {high_value_count}/{reserve}，"
@@ -2753,7 +2875,7 @@ class RewardCommission(Dock, UI, InfoHandler):
 
                     future_excution = []
                     for i in range(len(future_predict)):
-                        forecast_refresh_count = 10 if future_predict[i] >= daily_refresh_time else 0
+                        forecast_refresh_count = 10 if future_predict[i] >= daily_refresh_time else daily_refresh_count
                         if i - high_value_count - forecast_refresh_count >= 0:
                             future_t = future_predict[i] - timedelta(minutes=schedule[i - high_value_count - forecast_refresh_count] * refresh_time)
                             if not (future_predict[i] <= daily_refresh_time or future_t >= daily_refresh_time + timedelta(minutes=20)):
@@ -2762,14 +2884,22 @@ class RewardCommission(Dock, UI, InfoHandler):
                     if len(future_excution):
                         logger.info(f'[委托-调度] {task}执行时间: {[str(f) for f in future_excution]}')
                     else:
-                        forecast_refresh_count = len([f for f in future_predict if f >= daily_refresh_time])
+                        forecast_refresh_count = daily_refresh_count + len([f for f in future_predict if f >= daily_refresh_time])
                         logger.info(
                             f"[委托-调度] 高价值委托达到保留量 {high_value_count + forecast_refresh_count}/{len(future_predict)}，"
                             f"延迟任务 '{task}'"
                         )
                     future_excution.append(future)
                     future_excution.sort()
-                    future_e = future_excution[0]
+                    future_e = max(plan_time, future_excution[0])
+                    if gem_refresh_count:
+                        if (future_e + timedelta(minutes=schedule[gem_refresh_count - 1] * max(1, getattr(self.config, 'AdvancedPlanning_GemCommissionAverageRefreshTime')))
+                            + timedelta(hours=3)) >= daily_refresh_time:
+                            logger.info(
+                                f"[委托-调度] 今日钻石委托还有{gem_refresh_count}个配额,"
+                                f"继续任务 '{task}'"
+                            )
+                            future_e = plan_time
                     self.config.task_delay(target=future_e, task=task)
                     # 提前委托执行以避免紧急委托刷取过多
                     if future - future_e > timedelta(minutes=2 * refresh_time):
@@ -2778,6 +2908,9 @@ class RewardCommission(Dock, UI, InfoHandler):
 
         # 延后委托
         self.config.task_delay(target=future_p)
+        if future_p >= daily_refresh_time:
+            setattr(self.config, 'AdvancedPlanning_DailyCommissionQuota', 10)
+            setattr(self.config, 'AdvancedPlanning_GemCommissionQuota', 7)
         # 延后出击任务、活动任务、META作战、演习、大世界开荒和大世界每日
         self.config.get_next_task()
         for task in (self.config.pending_task + self.config.waiting_task):
