@@ -2837,6 +2837,14 @@
     "DiscardableCommissionList": {
       "name": "可放弃委托名单",
       "help": "填写可放弃的高价值委托过滤规则，可放弃委托时间配额不足时按名单顺序保留，超出部分将被放弃。"
+    },
+    "MaintenaceStart": {
+      "name": "维护开始时间",
+      "help": ""
+    },
+    "MaintenaceEnd": {
+      "name": "维护结束时间",
+      "help": ""
     }
   },
   "Tactical": {

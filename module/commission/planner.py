@@ -259,6 +259,8 @@ def optimize_commission_plan(
     jobs,
     slot_available,
     horizon,
+    maintenace_start,
+    maintenace_end,
     model=DEFAULT_VALUE_MODEL,
     beam_width=None,
 ):
@@ -268,6 +270,8 @@ def optimize_commission_plan(
         jobs (Iterable[CommissionPlanJob]): 候选委托作业列表。
         slot_available (Iterable[int]): 各舰队槽位可用的时间（相对规划时刻的秒数）。
         horizon (int): 规划总时间视界（秒）。
+        maintenace_start (int): 维护开始时间视界（秒）。
+        maintenace_end (int): 维护结束时间视界（秒）。
         model (CommissionValueModel): 委托价值模型参数。
         beam_width (int, optional): 束搜索保留状态上限，默认按规模自适应计算。
 
@@ -282,6 +286,17 @@ def optimize_commission_plan(
     tier_count = max((job.tier for job in jobs), default=-1) + 1
     empty_score = (0,) * tier_count
     slots = tuple(sorted(max(int(value), 0) for value in slot_available))
+    # 在有充足的能在维护前完成的委托时，忽视无法在维护前完成的委托的等待损失：其折现因子恒为 VALUE_SCALE。
+    if maintenace_end:
+        comm_duration = sorted([job.duration for job in jobs])
+        if comm_duration[max(0, len([slot for slot in slots if slot == 0]) - 1)] < maintenace_start - 120:
+            no_delay_penalty = tuple(
+                job.duration > maintenace_start - 120 for job in jobs
+            )
+        else:
+            no_delay_penalty = tuple(False for _ in jobs)
+    else:
+        no_delay_penalty = tuple(False for _ in jobs)
     horizon = max(int(horizon), 0)
     if beam_width is None:
         beam_width = max(MIN_BEAM_WIDTH, job_count * BEAM_WIDTH_FACTOR * (1 + job_count // 4))
@@ -345,6 +360,13 @@ def optimize_commission_plan(
         """在单次规划内缓存定点折现，避免跨规划持有模型实例。"""
         return model.delay_factor(start, deadline)
 
+    def effective_finish(finish):
+        """委托的实际完成时刻（跳过维护窗口）。"""
+        if maintenace_end:
+            if maintenace_start - 120 <= finish < maintenace_end:
+                return maintenace_end
+        return finish
+
     def solve_exact():
         """位掩码 DP 精确求解，仅用于小规模实例，保证全局最优。
 
@@ -375,8 +397,11 @@ def optimize_commission_plan(
                 if start >= limits[job_index]:
                     continue
                 job = jobs[job_index]
-                factor = delay_factor(start, job.deadline)
-                finish = start + job.duration
+                if no_delay_penalty[job_index]:
+                    factor = VALUE_SCALE
+                else:
+                    factor = delay_factor(start, job.deadline)
+                finish = effective_finish(finish=start + job.duration)
                 next_slots = tuple(sorted((*slots[1:], finish)))
                 sub_result, sub_actions = dp(mask ^ (1 << job_index), next_slots)
                 cand = _StateResult(
@@ -423,12 +448,15 @@ def optimize_commission_plan(
         future_full_value = 0
         for j, i in enumerate(remaining):
             # 第 j//k 轮才能排到；每一轮至少 min_dur 秒
-            optimistic_start = start + (j // k) * min_dur
+            optimistic_start = effective_finish(start + (j // k) * min_dur)
             if optimistic_start >= limits[i]:
                 continue
-            future_utility += (
-                base_values[i] * delay_factor(optimistic_start, jobs[i].deadline)
-            )
+            if no_delay_penalty[i]:
+                future_utility += full_values[i]
+            else:
+                future_utility += (
+                    base_values[i] * delay_factor(optimistic_start, jobs[i].deadline)
+                )
             future_full_value += full_values[i]
         return (
             current.utility + future_utility,
@@ -484,8 +512,11 @@ def optimize_commission_plan(
                     job = jobs[job_index]
                     # 必须使用委托自己的原始 deadline。limits 还包含服务器刷新边界，
                     # 后者只限制搜索范围，不应成为紧急委托的价值惩罚来源。
-                    factor = delay_factor(start, job.deadline)
-                    finish = start + job.duration
+                    if no_delay_penalty[job_index]:
+                        factor = VALUE_SCALE
+                    else:
+                        factor = delay_factor(start, job.deadline)
+                    finish = effective_finish(finish=start + job.duration)
                     next_slots = tuple(sorted((*state.slots[1:], finish)))
                     action = CommissionPlanAction(job_index, start, finish)
                     next_result = _StateResult(

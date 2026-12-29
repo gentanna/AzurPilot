@@ -519,6 +519,8 @@ class GeneratedConfig:
     AdvancedPlanning_GemCommissionQuota = 7
     AdvancedPlanning_GemCommissionAverageRefreshTime = 80
     AdvancedPlanning_DiscardableCommissionList = None    
+    AdvancedPlanning_MaintenaceStart = datetime.datetime(2020, 1, 1, 0, 0)
+    AdvancedPlanning_MaintenaceEnd = datetime.datetime(2020, 1, 1, 0, 0)
 
     # 配置组 `Tactical`
     Tactical_TacticalFilter = 'SameT4 > SameT3 > SameT2 > SameT1\n> BlueT2 > YellowT2 > RedT2\n> BlueT3 > YellowT3 > RedT3\n> BlueT4 > YellowT4 > RedT4\n> BlueT1 > YellowT1 > RedT1\n> first'

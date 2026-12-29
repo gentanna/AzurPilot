@@ -2837,6 +2837,14 @@
     "DiscardableCommissionList": {
       "name": "委託放棄可能リスト",
       "help": "放棄可能な高価値の委託フィルタールールを入力してください。放棄可能な委託時間の割り当てが不足している場合は、リストの順番に従って保持され、超過部分は放棄されます。"
+    },
+    "MaintenaceStart": {
+      "name": "メンテナンス開始時間",
+      "help": ""
+    },
+    "MaintenaceEnd": {
+      "name": "メンテナンス終了時間",
+      "help": ""
     }
   },
   "Tactical": {

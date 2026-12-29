@@ -2837,6 +2837,14 @@
     "DiscardableCommissionList": {
       "name": "Discardable commission list",
       "help": "Fill in the filter rules for high-value commissions that can be discarded; if the time quota for discardable commissions is insufficient, they will be kept in the order of the list, and any excess will be discarded."
+    },
+    "MaintenaceStart": {
+      "name": "Maintenance Start Time",
+      "help": ""
+    },
+    "MaintenaceEnd": {
+      "name": "Maintenance End Time",
+      "help": ""
     }
   },
   "Tactical": {

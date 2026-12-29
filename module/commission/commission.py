@@ -476,10 +476,25 @@ class RewardCommission(Dock, UI, InfoHandler):
         daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
         discardable_time_quota = (daily_refresh_time - plan_time + timedelta(hours=3)).total_seconds() * 2.5 // 3600 - high_value_duration.total_seconds() // 3600
         high_value_ignored = []
+        maintenace_start_time = getattr(self.config, 'AdvancedPlanning_MaintenaceStart')
         for rule in discardableList:
             parsed = COMMISSION_FILTER.parse_filter(rule)
             for comm in high_value:
                 if COMMISSION_FILTER.apply_filter_to_obj(comm, parsed):
+                    if comm.category_str == 'night':
+                        if ((daily_refresh_time < maintenace_start_time < daily_refresh_time + timedelta(hours=21) and plan_time >= daily_refresh_time - timedelta(hours=3))
+                            or (daily_refresh_time - timedelta(days=1) < maintenace_start_time < daily_refresh_time - timedelta(hours=3) and plan_time <= daily_refresh_time - timedelta(days=21))
+                            ):
+                            high_value_ignored.append(comm)
+                            continue
+                    if plan_time < maintenace_start_time + timedelta(minutes=10):
+                        if comm.duration >= timedelta(hours=3):
+                            if plan_time + comm.duration >= maintenace_start_time:
+                                discardable_time_quota -= comm.duration.total_seconds() // 3600
+                                continue
+                        elif plan_time + comm.duration + timedelta(hours=1) >= maintenace_start_time:
+                            discardable_time_quota -= comm.duration.total_seconds() // 3600
+                            continue
                     if discardable_time_quota >= comm.duration.total_seconds() // 3600:
                         discardable_time_quota -= comm.duration.total_seconds() // 3600
                     elif comm not in high_value_ignored:
@@ -535,6 +550,12 @@ class RewardCommission(Dock, UI, InfoHandler):
             gem_refresh_count = getattr(self.config, 'AdvancedPlanning_GemCommissionQuota')
             gem_refresh_count = gem_refresh_count if gem_refresh_count >= 0 else 7 + gem_refresh_count
             gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
+            plan_time = current_time()
+            server_update = getattr(self.config, 'Scheduler_ServerUpdate', '00:00')
+            daily_refresh_time = get_server_next_update(server_update)
+            daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1) 
+            maintenace_start_time = getattr(self.config, 'AdvancedPlanning_MaintenaceStart')
+            maintenace_end_time = getattr(self.config, 'AdvancedPlanning_MaintenaceEnd')
             high_value_detect = []
             high_value_discarded = []
             for comm in high_value:
@@ -549,6 +570,14 @@ class RewardCommission(Dock, UI, InfoHandler):
                     if gem_refresh_count:
                         logger.info(
                             f'[委托-调度] 存在未使用钻石委托，忽视本日刷新委托：{comm.name}'
+                        )
+                        continue
+                    if (plan_time < maintenace_start_time + timedelta(minutes=10) 
+                        and plan_time + timedelta(hours=12) > maintenace_start_time 
+                        and maintenace_end_time < daily_refresh_time - timedelta(hours=3)
+                        ):
+                        logger.info(
+                            f'[委托-调度] 为维护结束后保留，忽视本日刷新委托：{comm.name}'
                         )
                         continue
                 if not (gem_refresh_count and self._commission_is_ignored(comm)):
@@ -669,12 +698,20 @@ class RewardCommission(Dock, UI, InfoHandler):
                     f'#{filter_index} {comm}'
                     for filter_index, comm in tier
                 ))
-
-            plan_time = current_time()
+            
+            plan_time = current_time()            
             server_update = getattr(self.config, 'Scheduler_ServerUpdate', '00:00')
             daily_refresh_time = get_server_next_update(server_update)
             daily_refresh_time = daily_refresh_time if daily_refresh_time > plan_time else plan_time + timedelta(days=1)
-            horizon_time = plan_time + timedelta(hours=8)
+            maintenace_start_time = getattr(self.config, 'AdvancedPlanning_MaintenaceStart')
+            maintenace_start = int((maintenace_start_time - plan_time).total_seconds())
+            maintenace_end_time = getattr(self.config, 'AdvancedPlanning_MaintenaceEnd')            
+            maintenace_end = int((maintenace_end_time - plan_time).total_seconds())
+            if maintenace_start <= -600 or maintenace_end >= 43200:
+                horizon_time = plan_time + timedelta(hours=8)
+                maintenace_end = 0
+            else:
+                horizon_time = max(plan_time + timedelta(hours=12), maintenace_end_time)
             horizon = int((horizon_time - plan_time).total_seconds())
                
             high_value = self._commission_high_value(total=total)
@@ -684,7 +721,7 @@ class RewardCommission(Dock, UI, InfoHandler):
             gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
             daily_remain_count = getattr(self.config, 'AdvancedPlanning_DailyCommissionQuota')
             daily_remain_count = daily_remain_count if daily_remain_count >= 0 else 10 + daily_remain_count
-            if gem_refresh_count:
+            if gem_refresh_count or maintenace_end:
                 plan_quota = max(high_value_count, 24 - high_value_count)
             else:
                 plan_quota = max(high_value_count, 16 - high_value_count)            
@@ -713,6 +750,14 @@ class RewardCommission(Dock, UI, InfoHandler):
                         if deadline <= 0:
                             logger.info(f'[委托-规划] 忽略已过期委托: {comm}')
                             continue
+                        # 在维护前，对于维护时段内截止的委托，如其时长超过 4 小时，
+                        # 则将其截止时间改为维护结束时间再减 10 分钟，否则将其截止时间改为维护开始时间再加 10 分钟
+                        if maintenace_end and maintenace_start - 120 <= deadline <= maintenace_end:
+                            if duration >= 14400:
+                                deadline = maintenace_end - 600
+                            else:
+                                deadline = maintenace_start + 600                    
+
                         jobs.append(CommissionPlanJob(
                             source_index=source_index,
                             tier=tier_index,
@@ -723,7 +768,13 @@ class RewardCommission(Dock, UI, InfoHandler):
                         ))
                         source_index += 1
 
-            slot_available = [max(int(comm.duration.total_seconds()), 0) for comm in running_list]
+            slot_available = []
+            for comm in running_list:
+                available = max(int(comm.duration.total_seconds()), 0) 
+                if maintenace_end:                    
+                    if maintenace_start - 120 <= available <= maintenace_end:
+                        available = maintenace_end
+                slot_available.append(available)
             slot_available.extend([0] * max(self.max_commission - self.running_count, 0))
             try:
                 value_model = CommissionValueModel.from_config(self.config)
@@ -742,6 +793,8 @@ class RewardCommission(Dock, UI, InfoHandler):
                 jobs,
                 slot_available,
                 horizon,
+                maintenace_start,
+                maintenace_end,
                 model=value_model,
             )
             self._commission_plan_log(
@@ -750,6 +803,8 @@ class RewardCommission(Dock, UI, InfoHandler):
                 running=running_list,
                 plan_time=plan_time,
                 horizon_time=horizon_time,
+                maintenace_start_time=maintenace_start_time,
+                maintenace_end_time=maintenace_end_time,
             )
 
             start_now = SelectedGrids([
@@ -774,7 +829,7 @@ class RewardCommission(Dock, UI, InfoHandler):
         return daily_choose, urgent_choose
 
     @staticmethod
-    def _commission_plan_log(plan, jobs, running, plan_time, horizon_time):
+    def _commission_plan_log(plan, jobs, running, plan_time, horizon_time, maintenace_start_time, maintenace_end_time):
         """详细输出最优策略的价值、取舍和全部事件时间节点。"""
         score = ', '.join(f'T{index + 1}={value}' for index, value in enumerate(plan.score))
         utility = plan.utility / plan.value_scale
@@ -798,6 +853,8 @@ class RewardCommission(Dock, UI, InfoHandler):
                 f'最大可能差距 {gap:.6f} T1'
             )
         logger.info(f'[委托-规划] 规划边界: {horizon_time:%Y-%m-%d %H:%M:%S}')
+        if not (plan_time >= maintenace_start_time + timedelta(minutes=10) or horizon_time <= maintenace_start_time):
+            logger.info(f'[委托-规划] 维护时间: {maintenace_start_time:%Y-%m-%d %H:%M:%S}-{maintenace_end_time:%Y-%m-%d %H:%M:%S}')
         logger.info('[委托-规划] 比较规则: 折现总价值 > 未折现总价值 > 最晚结束时间 > 完成时间总和 > 稳定编号')
 
         events = {0: []}
@@ -2836,7 +2893,13 @@ class RewardCommission(Dock, UI, InfoHandler):
             gem_refresh_count = getattr(self.config, 'AdvancedPlanning_GemCommissionQuota')
             gem_refresh_count = gem_refresh_count if gem_refresh_count >= 0 else 7 + gem_refresh_count
             gem_refresh_count -= len([comm for comm in high_value if comm.is_gem_commission])
-            if gem_refresh_count:
+            maintenace_start_time = getattr(self.config, 'AdvancedPlanning_MaintenaceStart')
+            maintenace_end_time = getattr(self.config, 'AdvancedPlanning_MaintenaceEnd')
+            if (gem_refresh_count 
+                or (plan_time < maintenace_start_time + timedelta(minutes=10) 
+                    and plan_time + timedelta(hours=12) > maintenace_start_time 
+                    and maintenace_end_time < daily_refresh_time - timedelta(hours=3))
+                ):
                 daily_refresh_count = 0
             else:
                 daily_refresh_count = getattr(self.config, 'AdvancedPlanning_DailyCommissionQuota')
@@ -2860,7 +2923,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                 else:                    
                     refresh_time = getattr(self.config, 'AdvancedPlanning_HighValueCommissionAverageRefreshTime') 
                     refresh_time = max(refresh_time, 1)
-                    schedule = [4.61, 6.64, 8.41, 10.05, 11.61, 13.11, 14.57, 16.00, 17.41, 18.79]
+                    schedule = [4.61, 6.64, 8.41, 10.05, 11.61, 13.11, 14.57, 16.00, 17.41, 18.79]                    
 
                     # 预测委托接取
                     future_predict = list(future_finish)    
@@ -2875,31 +2938,50 @@ class RewardCommission(Dock, UI, InfoHandler):
 
                     future_excution = []
                     for i in range(len(future_predict)):
-                        forecast_refresh_count = 10 if future_predict[i] >= daily_refresh_time else daily_refresh_count
-                        if i - high_value_count - forecast_refresh_count >= 0:
-                            future_t = future_predict[i] - timedelta(minutes=schedule[i - high_value_count - forecast_refresh_count] * refresh_time)
-                            if not (future_predict[i] <= daily_refresh_time or future_t >= daily_refresh_time + timedelta(minutes=20)):
-                                future_t -= timedelta(minutes=20)
-                            future_excution.append(future_t)
+                        if future_predict[i] >= daily_refresh_time:
+                            if daily_refresh_time < maintenace_start_time < maintenace_end_time < daily_refresh_time + timedelta(hours=21):
+                                forecast_refresh_count = 0
+                            else:
+                                forecast_refresh_count = 10
+                        else:
+                            forecast_refresh_count = daily_refresh_count
+                        if plan_time >= maintenace_start_time + timedelta(minutes=10) or future_predict[i] < maintenace_start_time - timedelta(hours=3):
+                            if i - high_value_count - forecast_refresh_count >= 0:
+                                future_t = future_predict[i] - timedelta(minutes=schedule[i - high_value_count - forecast_refresh_count] * refresh_time)
+                                if not (future_predict[i] <= daily_refresh_time or future_t >= daily_refresh_time + timedelta(minutes=20)):
+                                    future_t -= timedelta(minutes=20)
+                                future_excution.append(future_t)
                     if len(future_excution):
                         logger.info(f'[委托-调度] {task}执行时间: {[str(f) for f in future_excution]}')
                     else:
-                        forecast_refresh_count = daily_refresh_count + len([f for f in future_predict if f >= daily_refresh_time])
+                        forecast_refresh_count = daily_refresh_count
+                        if not daily_refresh_time < maintenace_start_time < maintenace_end_time < daily_refresh_time + timedelta(hours=21):
+                            forecast_refresh_count += len([f for f in future_predict if f >= daily_refresh_time])
+                        reduced_count = len([f for f in future_predict if f >= maintenace_start_time - timedelta(hours=3)]) if plan_time < maintenace_start_time + timedelta(minutes=10) else 0
                         logger.info(
-                            f"[委托-调度] 高价值委托达到保留量 {high_value_count + forecast_refresh_count}/{len(future_predict)}，"
+                            f"[委托-调度] 高价值委托达到保留量 {high_value_count + forecast_refresh_count}/{len(future_predict) - reduced_count}，"
                             f"延迟任务 '{task}'"
                         )
                     future_excution.append(future)
                     future_excution.sort()
                     future_e = max(plan_time, future_excution[0])
                     if gem_refresh_count:
-                        if (future_e + timedelta(minutes=schedule[gem_refresh_count - 1] * max(1, getattr(self.config, 'AdvancedPlanning_GemCommissionAverageRefreshTime')))
-                            + timedelta(hours=3)) >= daily_refresh_time:
-                            logger.info(
-                                f"[委托-调度] 今日钻石委托还有{gem_refresh_count}个配额,"
-                                f"继续任务 '{task}'"
-                            )
-                            future_e = plan_time
+                        if plan_time < maintenace_start_time < daily_refresh_time:
+                            if (future_e + timedelta(minutes=schedule[gem_refresh_count - 1] * max(1, getattr(self.config, 'AdvancedPlanning_GemCommissionAverageRefreshTime')))
+                                + timedelta(hours=3) + min(daily_refresh_time, maintenace_end_time) - maintenace_start_time) >= daily_refresh_time:
+                                logger.info(
+                                    f"[委托-调度] 今日钻石委托还有{gem_refresh_count}个配额,"
+                                    f"继续任务 '{task}'"
+                                )
+                                future_e = plan_time
+                        else:
+                            if (future_e + timedelta(minutes=schedule[gem_refresh_count - 1] * max(1, getattr(self.config, 'AdvancedPlanning_GemCommissionAverageRefreshTime')))
+                                + timedelta(hours=3)) >= daily_refresh_time:
+                                logger.info(
+                                    f"[委托-调度] 今日钻石委托还有{gem_refresh_count}个配额,"
+                                    f"继续任务 '{task}'"
+                                )
+                                future_e = plan_time
                     self.config.task_delay(target=future_e, task=task)
                     # 提前委托执行以避免紧急委托刷取过多
                     if future - future_e > timedelta(minutes=2 * refresh_time):
