@@ -12787,6 +12787,22 @@
       "HighValueCommissionAverageRefreshTime": {
         "type": "input",
         "value": 20
+      },
+      "DailyCommissionQuota": {
+        "type": "input",
+        "value": 10
+      },
+      "GemCommissionQuota": {
+        "type": "input",
+        "value": 7
+      },
+      "GemCommissionAverageRefreshTime": {
+        "type": "input",
+        "value": 80
+      },
+      "DiscardableCommissionList": {
+        "type": "textarea",
+        "value": ""
       }
     },
     "Storage": {

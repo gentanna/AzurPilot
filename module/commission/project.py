@@ -282,6 +282,15 @@ class Commission:
             self.duration_hm = str(self.duration).rsplit(':', 1)[0]
 
     @property
+    def is_daily_commission(self):
+        """是否为日常委托。
+
+        Returns:
+            bool: 是日常委托返回 True，否则返回 False。
+        """
+        return self.valid and self.genre in ['daily_resource', 'daily_chip']
+    
+    @property
     def is_gem_commission(self):
         """是否为钻石委托。
 

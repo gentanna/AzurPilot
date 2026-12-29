@@ -2821,6 +2821,22 @@
     "HighValueCommissionAverageRefreshTime": {
       "name": "高価値の委託の平均リフレッシュ時間（分）",
       "help": "緊急委託ミッションが高価値緊急委託に更新される平均時間。"
+    },
+    "DailyCommissionQuota": {
+      "name": "日次委託枠",
+      "help": "毎日の最後の委託実行後にリセットされる"
+    },
+    "GemCommissionQuota": {
+      "name": "ダイヤ委託枠",
+      "help": "毎日の最後の委託実行後にリセットされる"
+    },
+    "GemCommissionAverageRefreshTime": {
+      "name": "ダイヤ委託の平均リフレッシュ時間（分）",
+      "help": ""
+    },
+    "DiscardableCommissionList": {
+      "name": "委託放棄可能リスト",
+      "help": "放棄可能な高価値の委託フィルタールールを入力してください。放棄可能な委託時間の割り当てが不足している場合は、リストの順番に従って保持され、超過部分は放棄されます。"
     }
   },
   "Tactical": {

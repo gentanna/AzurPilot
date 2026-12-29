@@ -514,7 +514,11 @@ class GeneratedConfig:
     # 配置组 `AdvancedPlanning`
     AdvancedPlanning_HighValueCommissionFilterCount = 32
     AdvancedPlanning_HighValueCommissionReserve = 2
-    AdvancedPlanning_HighValueCommissionAverageRefreshTime = 20
+    AdvancedPlanning_HighValueCommissionAverageRefreshTime = 20    
+    AdvancedPlanning_DailyCommissionQuota = 10
+    AdvancedPlanning_GemCommissionQuota = 7
+    AdvancedPlanning_GemCommissionAverageRefreshTime = 80
+    AdvancedPlanning_DiscardableCommissionList = None    
 
     # 配置组 `Tactical`
     Tactical_TacticalFilter = 'SameT4 > SameT3 > SameT2 > SameT1\n> BlueT2 > YellowT2 > RedT2\n> BlueT3 > YellowT3 > RedT3\n> BlueT4 > YellowT4 > RedT4\n> BlueT1 > YellowT1 > RedT1\n> first'

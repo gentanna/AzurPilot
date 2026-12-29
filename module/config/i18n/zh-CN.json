@@ -2821,6 +2821,22 @@
     "HighValueCommissionAverageRefreshTime": {
       "name": "高价值委托平均刷新时间（分钟）",
       "help": "紧急委托任务刷新一个高价值紧急委托的平均时间。"
+    },
+    "DailyCommissionQuota": {
+      "name": "日常委托配额",
+      "help": "每日最后一次委托执行后重置"
+    },
+    "GemCommissionQuota": {
+      "name": "钻石委托配额",
+      "help": "每日最后一次委托执行后重置"
+    },
+    "GemCommissionAverageRefreshTime": {
+      "name": "钻石委托平均刷新时间（分钟）",
+      "help": ""
+    },
+    "DiscardableCommissionList": {
+      "name": "可放弃委托名单",
+      "help": "填写可放弃的高价值委托过滤规则，可放弃委托时间配额不足时按名单顺序保留，超出部分将被放弃。"
     }
   },
   "Tactical": {

@@ -2821,6 +2821,22 @@
     "HighValueCommissionAverageRefreshTime": {
       "name": "高價值委託平均刷新時間（分鐘）",
       "help": "緊急委託任務刷新一個高價值緊急委託的平均時間。"
+    },
+    "DailyCommissionQuota": {
+      "name": "日常委託配額",
+      "help": "每日最後一次委託執行後重置"
+    },
+    "GemCommissionQuota": {
+      "name": "鑽石委託配額",
+      "help": "每日最後一次委託執行後重置"
+    },
+    "GemCommissionAverageRefreshTime": {
+      "name": "鑽石委託平均刷新時間（分鐘）",
+      "help": ""
+    },
+    "DiscardableCommissionList": {
+      "name": "可放棄委託列表",
+      "help": "填寫可放棄的高價值委託過濾規則，可放棄委託時間配額不足時按名單順序保留，超出部分將被放棄。"
     }
   },
   "Tactical": {
