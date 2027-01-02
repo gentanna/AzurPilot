@@ -705,6 +705,8 @@ class RewardResearch(ResearchSelector, ResearchQueue, StorageHandler):
         """
         self.ui_ensure(page_research)
 
+        self.device.screenshot_interval_set(4 * getattr(self.config,'Optimization_ScreenshotInterval'))
+
         # 检查队列
         self.queue_enter()
         self.queue_receive()
@@ -719,6 +721,9 @@ class RewardResearch(ResearchSelector, ResearchQueue, StorageHandler):
             self.research_fill_queue()
 
         slot = self.get_queue_slot()
+
+        self.device.screenshot_interval_set()
+
         # 调度
         if slot == 5:
             # 队列为空，无法启动任何科研
